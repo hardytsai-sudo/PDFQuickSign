@@ -192,6 +192,7 @@ plugins/**/runtime/
 plugins/**/worker/
 plugins/**/.package_*/
 plugins/**/Release_packages/
+plugins/.lifecycle-locks/
 
 # Generated executables, native libraries, archives and signing keys
 *.exe
