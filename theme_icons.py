@@ -296,6 +296,38 @@ def draw_colorful_icon(name: str, side: int = 20, accent_color: str | None = Non
         d.polygon([p(2, 10.2), p(20.5, 10.2), p(19.2, 18.5), p(3.2, 18.5)], fill="#F7C948")
         d.ellipse(box(12.2, 12.2, 22.0, 22.0), fill="#22A06B", outline="#FFFFFF", width=r(1.1))
         d.line([p(14.8, 17.2), p(16.6, 19.0), p(19.8, 15.2)], fill="#FFFFFF", width=r(1.8), joint="curve")
+    elif name == "translate":
+        # Two overlapping language cards (A / 文) in blue & teal
+        d.rounded_rectangle(box(2.5, 3, 14.5, 14.5), radius=r(2.2), fill="#DCEBFF", outline="#2E74C8", width=r(1.5))
+        d.line([p(5.5, 11.5), p(8.5, 5.2), p(11.5, 11.5)], fill="#173754", width=r(1.7))
+        d.line([p(6.6, 9.4), p(10.4, 9.4)], fill="#173754", width=r(1.4))
+        d.rounded_rectangle(box(9.5, 9.5, 21.5, 21), radius=r(2.2), fill="#D9F4EC", outline="#1B8B6B", width=r(1.5))
+        d.line([p(12.2, 13.2), p(18.8, 13.2)], fill="#15634D", width=r(1.5))
+        d.line([p(15.5, 11.5), p(15.5, 13.2)], fill="#15634D", width=r(1.5))
+        d.line([p(13.2, 13.5), p(17.8, 18.8)], fill="#15634D", width=r(1.5))
+        d.line([p(17.8, 13.5), p(13.2, 18.8)], fill="#15634D", width=r(1.5))
+    elif name == "office-doc":
+        # Colorful Office document page (blue header + orange/green bars)
+        d.rounded_rectangle(box(4, 2.5, 20, 21.5), radius=r(2.2), fill="#FFFFFF", outline="#2E74C8", width=r(1.6))
+        d.rounded_rectangle(box(4, 2.5, 20, 7.8), radius=r(2.0), fill="#2E74C8", outline="#2E74C8", width=r(1.0))
+        d.line([p(7, 11.2), p(17, 11.2)], fill="#D9532F", width=r(2.0))
+        d.line([p(7, 14.8), p(17, 14.8)], fill="#217346", width=r(2.0))
+        d.line([p(7, 18.2), p(13.5, 18.2)], fill="#2E74C8", width=r(1.8))
+    elif name == "batch-ocr":
+        # Stacked pages + OCR scan line
+        d.rounded_rectangle(box(6.5, 2.5, 20.5, 17.5), radius=r(1.8), fill="#E8F1FC", outline="#6E99CC", width=r(1.4))
+        d.rounded_rectangle(box(3.5, 5.5, 17.5, 21), radius=r(1.8), fill="#FFFFFF", outline="#2E74C8", width=r(1.6))
+        d.line([p(6.5, 10), p(14.5, 10)], fill="#7B97B8", width=r(1.4))
+        d.line([p(6.5, 16.5), p(12.5, 16.5)], fill="#7B97B8", width=r(1.4))
+        d.line([p(2.2, 13.2), p(19, 13.2)], fill="#E06D2B", width=r(2.0))
+    elif name == "sig-manage":
+        # Document + shield badge for SignatureManagement
+        d.rounded_rectangle(box(3.5, 2.5, 16.5, 20.5), radius=r(1.8), fill="#FFFFFF", outline="#2E74C8", width=r(1.5))
+        d.line([p(6.5, 7.5), p(13.5, 7.5)], fill="#7B97B8", width=r(1.5))
+        d.line([p(6.5, 11), p(12, 11)], fill="#7B97B8", width=r(1.5))
+        d.polygon([p(16, 10.5), p(21, 12.2), p(20.2, 18.2), p(16, 21.5), p(11.8, 18.2), p(11, 12.2)],
+                  fill="#D9F4EC", outline="#1B8B6B", width=r(1.6))
+        d.line([p(13.8, 16), p(15.5, 17.8), p(18.5, 14.2)], fill="#15634D", width=r(1.8))
     elif name == "plugin":
         # Puzzle / extension piece in indigo-blue
         d.rounded_rectangle(box(4.0, 5.5, 18.5, 20.0), radius=r(2.2), fill="#526CE6")

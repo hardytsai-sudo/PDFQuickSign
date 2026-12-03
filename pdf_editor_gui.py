@@ -189,8 +189,8 @@ class PdfEditorWindow:
                 apply_responsive_density(shell_w)
             commandbar.update_idletasks()
             width = commandbar.winfo_reqwidth() + 10
-            height = max(36, commandbar.winfo_reqheight() + 4)
-            commandbar_canvas.configure(height=height, scrollregion=(0, 0, width, height))
+            fixed_h = 40
+            commandbar_canvas.configure(height=fixed_h, scrollregion=(0, 0, width, fixed_h))
             avail = max(1, commandbar_canvas.winfo_width())
             if width > avail + 2 and not nav.winfo_manager():
                 nav.pack(side='right', before=commandbar_canvas)
@@ -222,6 +222,11 @@ class PdfEditorWindow:
             size_toolbar()
         self._tool_btn(commandbar, '↶', self.undo, '復原 Ctrl+Z')
         self._tool_btn(commandbar, '↷', self.redo, '重做 Ctrl+Y')
+        self._tool_btn(commandbar, '◀', lambda: self.step_page(-1), '上一頁（Page Up）')
+        self._editor_page_var = tk.StringVar(value='1 / 1')
+        tk.Label(commandbar, textvariable=self._editor_page_var, bg=self._bar_color,
+                 fg=self._text_color, font=(self.font_family, 9, 'bold')).pack(side='left', padx=3)
+        self._tool_btn(commandbar, '▶', lambda: self.step_page(1), '下一頁（Page Down）')
         self._mode_buttons = {}
         self._mode_buttons['select'] = self._tool_btn(commandbar, '選取', lambda:self.set_mode('select'),
                        '框選多個物件；拖曳移動、右下角縮放；Shift 加選')
@@ -282,15 +287,31 @@ class PdfEditorWindow:
         self.win.after_idle(size_toolbar)
         # Office-like context controls appear only for an active text selection.
         # Host inside commandbar_shell so it stacks cleanly as row 2 without overlapping canvas.
+        # Permanently pack formatbar so selecting/deselecting text NEVER changes
+        # toolbar height or makes the PDF canvas jump up and down.
         self.formatbar = tk.Frame(self._commandbar_shell, bg=self._bar_color,
                                   highlightthickness=1, highlightbackground=self._edge_color)
+        self.formatbar.pack(fill='x', side='top', pady=(2, 0))
         self.format_hint = tk.Label(self.formatbar, text='文字格式', bg=self._bar_color, fg=self._text_color,
                              font=(self.font_family,9,'bold'))
         self.format_hint.pack(side='left', padx=5)
-        self.format_font = ttk.Combobox(self.formatbar, values=['系統預設', '英文一般', '英文簽名'],
-                     state='readonly', width=10)
+        self.format_font = ttk.Combobox(
+            self.formatbar,
+            values=['系統預設', '黑體 (Helvetica)', '襯線體 (Times)', '等寬字 (Courier)', '英文簽名'],
+            state='readonly', width=14)
         self.format_font.current(0);self.format_font.pack(side='left', padx=2)
         self.format_font.bind('<<ComboboxSelected>>',self.change_font_profile)
+        tk.Label(self.formatbar, text='字級', bg=self._bar_color, fg=self._text_color,
+                 font=(self.font_family, 9)).pack(side='left', padx=(6, 1))
+        self.format_font_spin = tk.Spinbox(
+            self.formatbar, from_=6, to=72, increment=1,
+            textvariable=self.font_size, width=3,
+            font=(self.font_family, 10), justify='center',
+            command=self._commit_font_size)
+        self.format_font_spin.pack(side='left', padx=(0, 4))
+        self.format_font_spin.bind('<Return>', self._commit_font_size)
+        self.format_font_spin.bind('<FocusOut>', self._commit_font_size)
+        self._editor_tooltips.append(bind_tooltip(self.format_font_spin, '直接調整選取文字或新增文字的字體大小'))
         self._format_color_btn = None
         for caption, icon_key, tip, handler in (
             ('B', None, '粗體', self.toggle_bold),
@@ -324,7 +345,7 @@ class PdfEditorWindow:
             self._editor_tooltips.append(bind_tooltip(fbtn, tip))
             if icon_key == 'text-color':
                 self._format_color_btn = fbtn
-        self.formatbar_visible=False
+        self.formatbar_visible=True
 
         if self.shared_canvas is not None:
             # Single physical PDF Canvas: notebook tabs, scrollbars and work area
@@ -416,6 +437,8 @@ class PdfEditorWindow:
         self._bind_shortcut('<Delete>',self._delete_keyboard)
         self._bind_shortcut('<BackSpace>',self._delete_keyboard)
         self._bind_shortcut('<Control-a>',self.select_all)
+        self._bind_shortcut('<Prior>', lambda e: self.step_page(-1))
+        self._bind_shortcut('<Next>', lambda e: self.step_page(1))
         self._bind_shortcut('<Shift-F10>', self.on_keyboard_context)
         if self.embedded:
             self._bind_shortcut('<Control-s>',lambda e:(self.save_edited(), 'break')[1])
@@ -591,6 +614,23 @@ class PdfEditorWindow:
         self.pagelist.see(self.page_index)
         self.render()
 
+    def goto_page_index(self, target):
+        if self._inline is not None:
+            self._apply_inline()
+            if self._inline is not None:
+                return 'break'
+        clamped = max(0, min(int(target), self.session.page_count - 1))
+        if clamped != self.page_index:
+            self.page_index = clamped
+            self.selected = []
+            self.refresh_pages(select=clamped)
+        else:
+            self.render()
+        return 'break'
+
+    def step_page(self, delta):
+        return self.goto_page_index(self.page_index + int(delta))
+
     def on_page_select(self,event=None):
         sel=self.pagelist.curselection()
         if sel:
@@ -640,6 +680,8 @@ class PdfEditorWindow:
         thumb=page.get_pixmap(matrix=pymupdf.Matrix(thumb_scale,thumb_scale),alpha=False)
         self._thumbnail=ImageTk.PhotoImage(Image.frombytes('RGB',(thumb.width,thumb.height),thumb.samples),master=self.win)
         self.thumbnail_label.configure(image=self._thumbnail)
+        if hasattr(self, '_editor_page_var'):
+            self._editor_page_var.set(f'{self.page_index + 1} / {self.session.page_count}')
         if self._shared_page_callback is not None:
             self._shared_page_callback(self.page_index, self.session.page_count, self.scale)
         try:
@@ -652,8 +694,28 @@ class PdfEditorWindow:
                 self.info.set('這一頁的文字物件讀取失敗：'+str(exc)[:120])
         self.selected = [i for i in self.selected if i < len(self._objects)]
         self._draw_selection()
-        if self._inline is not None and self._inline.get('existing'):
-            self._redraw_inline()
+        if self._inline is not None:
+            inl = self._inline
+            frame = inl.get('frame')
+            if frame is not None and frame.winfo_exists():
+                r = inl['rect']
+                xx, yy = self._screen((r[0], r[1]))
+                inl['canvas_id'] = self.canvas.create_window(
+                    max(2, xx - 2), max(2, yy - 2), window=frame, anchor='nw',
+                    width=max(28, round(inl['width'] * self.scale) + 12),
+                    height=max(20, round(inl['height'] * self.scale) + 6),
+                    tags='editor-inline')
+                if inl.get('existing'):
+                    self._redraw_inline()
+                else:
+                    size_px = max(8, round(float(inl['font_size']) * self.scale))
+                    try:
+                        inl['edit'].configure(font=(self.font_family, -size_px))
+                    except tk.TclError:
+                        pass
+                    self._auto_resize_new_inline()
+            else:
+                self._inline = None
 
     def _coord(self,event):
         x,y=self._canvas_origin
@@ -664,6 +726,10 @@ class PdfEditorWindow:
         return (px,py)
 
     def _execute(self,fn,select=None):
+        if self._inline is not None:
+            self._apply_inline()
+            if self._inline is not None:
+                return False
         try:
             fn()
             self.selected = []
@@ -864,6 +930,8 @@ class PdfEditorWindow:
             else:
                 if hit not in self.selected:self.selected=[hit]
                 self._gesture={'type':'move','start':xy,'end':xy}
+            self.text_color_explicit = False
+            self._format_changed = False
             if len(self.selected)==1 and self._objects[self.selected[0]].get('kind')=='text':
                 self.font_size.set(max(6,min(72,round(self._objects[self.selected[0]].get('fontsize',12)))))
             self._draw_selection()
@@ -932,8 +1000,11 @@ class PdfEditorWindow:
         if kind=='move':
             if max(abs(dx),abs(dy))>=1.6 and self._selected():
                 selected=self._selected()
-                self._execute(lambda:self.session.transform_objects(
-                        self.page_index,selected,dx=dx,dy=dy))
+                targets = [(v.get('text', ''), (v['rect'][0]+dx, v['rect'][1]+dy, v['rect'][2]+dx, v['rect'][3]+dy))
+                           for v in selected if v.get('kind') == 'text']
+                if self._execute(lambda:self.session.transform_objects(
+                        self.page_index,selected,dx=dx,dy=dy)) and targets:
+                    self._reselect_text_targets(targets)
             self._draw_selection()
             return
         if kind=='resize':
@@ -941,8 +1012,19 @@ class PdfEditorWindow:
             factor=max(.25,min(5.0,(last[0]-box[0])/max(1,box[2]-box[0])))
             if abs(factor-1)>.02 and self._selected():
                 selected=self._selected()
-                self._execute(lambda:self.session.transform_objects(
-                    self.page_index,selected,scale=factor,anchor=box[:2]))
+                ax, ay = box[0], box[1]
+                targets = [
+                    (v.get('text', ''), (
+                        ax + (v['rect'][0] - ax) * factor,
+                        ay + (v['rect'][1] - ay) * factor,
+                        ax + (v['rect'][2] - ax) * factor,
+                        ay + (v['rect'][3] - ay) * factor,
+                    ))
+                    for v in selected if v.get('kind') == 'text'
+                ]
+                if self._execute(lambda:self.session.transform_objects(
+                    self.page_index,selected,scale=factor,anchor=box[:2])) and targets:
+                    self._reselect_text_targets(targets)
             self._draw_selection()
             return
         if kind=='insert_text':
@@ -1098,8 +1180,15 @@ class PdfEditorWindow:
                   for channel in range(3))
         return '#%02X%02X%02X'%rgb
 
-    @staticmethod
-    def _inline_foreground(item):
+    def _inline_foreground(self, item):
+        if item and item.get('ocr_text') and item.get('rect'):
+            try:
+                page = self.session.doc[self.page_index]
+                import pymupdf
+                _, fg = self.session._sample_raster_colors(page, pymupdf.Rect(item.get('source_rect', item['rect'])))
+                return '#%02X%02X%02X' % tuple(max(0, min(255, round(v * 255))) for v in fg)
+            except Exception:
+                pass
         color=item.get('color',0) if item else 0
         if isinstance(color,int):
             return '#%06X'%(color&0xFFFFFF)
@@ -1108,38 +1197,24 @@ class PdfEditorWindow:
         return '#1A2638'
 
     def _redraw_inline(self,event=None):
-        """Draw edited text and its caret directly on the PDF canvas."""
+        """Keep the embedded Entry sized to fit typed text and zoomed scale."""
         item=self._inline
-        if not item or not item.get('existing'):
+        if not item or not item.get('existing') or item.get('canvas_id') is None:
             return
         try:
             value=item['edit'].get()
-            caret=int(item['edit'].index('insert'))
+            size_px=max(8, round(float(item['font_size']) * self.scale))
+            font=tkfont.Font(family=self.font_family, size=-size_px)
+            item['edit'].configure(font=(self.font_family, -size_px))
+            rect=item['rect']
+            xx, yy = self._screen((rect[0], rect[1]))
+            measured_w = font.measure(value) + 20
+            width = max(28, round(item['width'] * self.scale) + 12, measured_w)
+            height = max(20, round(item['height'] * self.scale) + 6, size_px + 8)
+            self.canvas.coords(item['canvas_id'], max(2, xx - 2), max(2, yy - 2))
+            self.canvas.itemconfigure(item['canvas_id'], width=width, height=height)
         except tk.TclError:
             return
-        self.canvas.delete('editor-inline')
-        rect=item['rect'];xx,yy=self._screen((rect[0],rect[1]))
-        width=max(10,item['width']*self.scale)
-        height=max(8,item['height']*self.scale)
-        font_size=max(1,round(float(item['font_size'])*self.scale))
-        font=tkfont.Font(family=self.font_family,size=-font_size)
-        self.canvas.create_rectangle(xx,yy,xx+width,yy+height,
-                    fill=item['background'],outline='',tags='editor-inline')
-        try:
-            first=int(item['edit'].index('sel.first'))
-            last=int(item['edit'].index('sel.last'))
-        except tk.TclError:
-            first=last=-1
-        if first>=0 and last>first:
-            left=font.measure(value[:first]);right=font.measure(value[:last])
-            self.canvas.create_rectangle(xx+left,yy,xx+right,yy+height,
-                    fill='#9CC8FF',outline='',tags='editor-inline')
-        self.canvas.create_text(xx,yy,text=value,anchor='nw',font=font,
-                    fill=item['foreground'],tags='editor-inline')
-        caret_x=min(xx+width,xx+font.measure(value[:caret]))
-        self.canvas.create_line(caret_x,yy+1,caret_x,yy+height-1,
-                    fill='#1769D1',width=2,tags='editor-inline')
-        self.canvas.tag_raise('editor-inline')
 
     def _auto_resize_new_inline(self, event=None):
         """Smoothly grow the Word-like inline text box to fit typed content."""
@@ -1185,7 +1260,11 @@ class PdfEditorWindow:
             item = self.session.inline_text_run(self.page_index, item)
         if item is not None:
             rect=item['rect']
-            self.font_size.set(max(6,min(72,round(item.get('fontsize',11)))))
+            raw_fs = float(item.get('fontsize', 11))
+            if item.get('ocr_text'):
+                box_h = max(6.0, float(rect[3]) - float(rect[1]))
+                raw_fs = min(raw_fs, max(6.0, box_h * 0.9))
+            self.font_size.set(max(6, min(72, round(raw_fs))))
             content=item['text']
         else:
             content=''
@@ -1208,34 +1287,37 @@ class PdfEditorWindow:
         # 20 px cutoff silently cancelled editing for those visible words.
         if width<8 or height<8:return
         background=self._inline_background(rect)
+        fg_color = self._inline_foreground(item) if existing else self.current_color
+        size_px = max(8, round(font_size * self.scale))
         if existing:
-            # The Entry is only a hidden keyboard buffer. Visible text,
-            # selection and caret are drawn directly on the PDF canvas.
-            box=edit=tk.Entry(self.win,relief='flat',bd=0,
-                              highlightthickness=0,takefocus=True)
-            edit.place(x=-100,y=-100,width=1,height=1)
+            # Native visible Entry placed directly over the text so mouse click,
+            # drag-selection, and IME caret placement work accurately.
+            box = tk.Frame(self.canvas, bg='#7BAEE8', bd=0, padx=1, pady=1)
+            edit = tk.Entry(box, bg=background, fg=fg_color,
+                            insertbackground='#1769D1', insertwidth=2,
+                            selectbackground='#9CC8FF', selectforeground=fg_color,
+                            relief='flat', bd=0, highlightthickness=0,
+                            font=(self.font_family, -size_px))
+            edit.pack(fill='both', expand=True)
         else:
             # Word-like seamless inline editor: blends with page background,
             # thin subtle focus border, pixel-sized and auto-grows as you type.
-            size_px=max(8,round(font_size*self.scale))
-            box=tk.Frame(self.canvas,bg='#7BAEE8',bd=0,padx=1,pady=1)
-            edit=tk.Text(box,wrap='word',undo=True,bg=background,fg=self.current_color,
-                         insertbackground='#1769D1',insertwidth=2,
-                         relief='flat',bd=0,padx=3,pady=1,
-                         highlightthickness=0,
-                         font=(self.font_family,-size_px))
-            edit.pack(fill='both',expand=True)
-        if existing:
-            canvas_id=None
-        else:
-            xx,yy=self._screen((rect[0],rect[1]))
-            canvas_id=self.canvas.create_window(
-                xx,yy,window=box,anchor='nw',
-                width=max(24,round(width*self.scale)),
-                height=max(20,round(height*self.scale)),
-                tags='editor-inline')
+            box = tk.Frame(self.canvas, bg='#7BAEE8', bd=0, padx=1, pady=1)
+            edit = tk.Text(box, wrap='word', undo=True, bg=background, fg=fg_color,
+                           insertbackground='#1769D1', insertwidth=2,
+                           relief='flat', bd=0, padx=3, pady=1,
+                           highlightthickness=0,
+                           font=(self.font_family, -size_px))
+            edit.pack(fill='both', expand=True)
+        xx, yy = self._screen((rect[0], rect[1]))
+        canvas_id = self.canvas.create_window(
+            max(2, xx - 2), max(2, yy - 2), window=box, anchor='nw',
+            width=max(28, round(width * self.scale) + 12),
+            height=max(20, round(height * self.scale) + 6),
+            tags='editor-inline')
         self._inline={'frame':box,'edit':edit,'item':item,'rect':rect,
                       'canvas_id':canvas_id,'font_size':font_size,
+                      'initial_font_size':font_size,
                       'existing':existing,'width':width,'height':height,
                       'min_width':width,'min_height':height,
                       'auto_grow':bool(auto_grow),
@@ -1318,24 +1400,40 @@ class PdfEditorWindow:
                     if not messagebox.askyesno('清除文字','確定刪除這段文字？',parent=self.win):
                         return 'break'
                     self.session.remove_span(self.page_index,span)
-                elif text!=span['text'] or abs(size-span['fontsize'])>.3 or self._format_changed:
-                    self.session.replace_span(self.page_index,span,text,fontsize=size,
-                        box_width=max(25,item['rect'][2]-item['rect'][0]+6),
-                        color=self.current_color, bold=self.text_bold,
-                        italic=self.text_italic, align=self.text_align)
+                else:
+                    font_changed = (size != item.get('initial_font_size', size))
+                    if text != span['text'] or font_changed or self._format_changed:
+                        eff_size = size if font_changed else float(span.get('fontsize', size))
+                        self.session.replace_span(self.page_index, span, text, fontsize=eff_size,
+                            box_width=max(25, item['rect'][2] - item['rect'][0] + 6),
+                            color=self.current_color if self.text_color_explicit else None,
+                            bold=self.text_bold, italic=self.text_italic, align=self.text_align, font_family=self.format_font.get())
+                    else:
+                        self._cancel_inline()
+                        self._format_changed = False
+                        self.selected = []
+                        self.render()
+                        return 'break'
             elif text.strip():
                 r=item['rect']
                 self.session.insert_text(self.page_index,r[0],r[1],text,
                      fontsize=size,width=r[2]-r[0],height=r[3]-r[1],
                      color=self.current_color,bold=self.text_bold,
-                     italic=self.text_italic,align=self.text_align)
+                     italic=self.text_italic,align=self.text_align,font_family=self.format_font.get())
         except Exception as exc:
             messagebox.showerror('文字未套用',str(exc),parent=self.win)
             return 'break'
+        reselect_targets = []
+        if text.strip():
+            span_obj = item.get('item')
+            if span_obj is None or span_obj.get('kind', 'text') == 'text':
+                reselect_targets = [(text.rstrip('\n'), tuple(item['rect']))]
         self._cancel_inline()
         self._format_changed=False
         self.selected=[]
         self.refresh_pages()
+        if reselect_targets:
+            self._reselect_text_targets(reselect_targets)
         self.info.set('文字已更新到 PDF 預覽（編輯稿尚未數位簽署）。')
         return 'break'
 
@@ -1354,7 +1452,12 @@ class PdfEditorWindow:
     def select_all(self,event=None):
         if self._inline is not None:return None
         if self.mode!='select':self.set_mode('select')
-        self.selected=list(range(len(self._objects)))
+        page_area = self.session.doc[self.page_index].rect.get_area()
+        import pymupdf
+        self.selected = [
+            i for i, obj in enumerate(self._objects)
+            if not (obj.get('kind') == 'image' and pymupdf.Rect(obj['rect']).get_area() >= page_area * 0.55)
+        ]
         self._draw_selection()
         self.info.set(f'已選取本頁 {len(self.selected)} 個物件，拖曳可整組移動。')
         return 'break'
@@ -1429,11 +1532,15 @@ class PdfEditorWindow:
             except Exception as exc: messagebox.showerror('分割失敗',str(exc),parent=self.win)
 
     def undo(self):
+        if self._inline is not None:
+            self._cancel_inline()
         if self.session.undo():
             self.selected=[]
             self.refresh_pages()
 
     def redo(self):
+        if self._inline is not None:
+            self._cancel_inline()
         if self.session.redo():
             self.selected=[]
             self.refresh_pages()
@@ -1450,23 +1557,29 @@ class PdfEditorWindow:
     def _update_formatbar(self):
         if not hasattr(self,'formatbar'):return
         selected_text=any(v.get('kind') in ('text','annotation') for v in self._selected())
-        show=bool(selected_text or self._inline is not None or self.mode in ('text','typed_signature'))
-        if show and not self.formatbar_visible:
-            self.formatbar.pack(fill='x', side='top', pady=(2, 0))
-            self.formatbar_visible = True
-            self.win.after_idle(self._editor_toolbar_resizer)
-        elif not show and self.formatbar_visible:
-            self.formatbar.pack_forget()
-            self.formatbar_visible = False
-            self.win.after_idle(self._editor_toolbar_resizer)
+        active=bool(selected_text or self._inline is not None or self.mode in ('text','typed_signature'))
+        state = 'normal' if active else 'disabled'
+        for child in self.formatbar.winfo_children():
+            if child is self.format_hint:
+                continue
+            try:
+                if isinstance(child, ttk.Combobox):
+                    child.configure(state='readonly' if active else 'disabled')
+                elif not isinstance(child, tk.Label):
+                    child.configure(state=state)
+            except tk.TclError:
+                pass
 
     def change_font_profile(self,event=None):
         choice=self.format_font.get()
-        if choice=='英文簽名':self.set_mode('typed_signature')
-        elif choice=='英文一般':
-            self.text_bold=False;self.text_italic=False
-            self._format_changed=True
-        self.info.set('已切換文字字型選項：'+choice)
+        if choice=='英文簽名':
+            self.set_mode('typed_signature')
+            self.info.set('已切換文字簽名模式')
+            return
+        self._format_changed=True
+        self.info.set('已切換文字字型：'+choice)
+        if self._inline is None and any(v.get('kind')=='text' for v in self._selected()):
+            self.apply_selected_format(use_font_size=False)
 
     def toggle_bold(self):
         self.text_bold=not self.text_bold
@@ -1486,6 +1599,38 @@ class PdfEditorWindow:
         self.info.set('文字對齊：'+{'left':'靠左','center':'置中','right':'靠右'}[value])
         self.apply_selected_format(use_font_size=False)
 
+    def _reselect_text_targets(self, targets):
+        """Re-locate reformatted text objects by text & position instead of stale index."""
+        matched = []
+        used = set()
+        for txt, old_rect in targets:
+            ox = float(old_rect[0])
+            ocy = (float(old_rect[1]) + float(old_rect[3])) * 0.5
+            best_idx = None
+            best_score = None
+            for idx, obj in enumerate(self._objects):
+                if idx in used or obj.get('kind') != 'text':
+                    continue
+                otxt = obj.get('text', '')
+                r = obj['rect']
+                dist = abs(float(r[0]) - ox) + abs((float(r[1]) + float(r[3])) * 0.5 - ocy)
+                if otxt == txt:
+                    score = (0, dist)
+                elif txt and otxt and (txt in otxt or otxt in txt) and dist < 80.0:
+                    score = (1, dist)
+                elif dist < 24.0:
+                    score = (2, dist)
+                else:
+                    continue
+                if best_score is None or score < best_score:
+                    best_score = score
+                    best_idx = idx
+            if best_idx is not None:
+                used.add(best_idx)
+                matched.append(best_idx)
+        self.selected = matched
+        self._draw_selection()
+
     def apply_selected_format(self,use_font_size=True):
         if self._inline is not None:
             self.info.set('格式已設定；在文字編輯框按 Ctrl+Enter 套用。')
@@ -1494,13 +1639,16 @@ class PdfEditorWindow:
         if not selected:return
         try:size=int(self.font_size.get()) if use_font_size else None
         except (ValueError,tk.TclError):size=None
+        targets = [(v.get('text', ''), tuple(v['rect'])) for v in selected]
         try:
             self.session.reformat_spans(self.page_index,selected,
                     color=self.current_color if self.text_color_explicit else None,
                     bold=self.text_bold,italic=self.text_italic,
-                    align=self.text_align,fontsize=size)
-            # Keep selection for subsequent B / I / color / alignment changes.
+                    align=self.text_align,fontsize=size,font_family=self.format_font.get())
+            # Clear stale indices before refresh, then re-match by text & position
+            self.selected = []
             self.refresh_pages()
+            self._reselect_text_targets(targets)
             self.info.set('已更新所選文字格式；仍可繼續調整，Ctrl+Z 可復原。')
         except Exception as exc:
             messagebox.showerror('格式未更新',str(exc),parent=self.win)
@@ -1672,6 +1820,7 @@ class PdfEditorWindow:
         if not matches:
             self.info.set('沒有找到：'+query);return
         self.page_index=matches[0][0]
+        self.selected=[]
         self.refresh_pages()
         self.canvas.create_rectangle(*self._screen_rect(matches[0][1]),
                 outline='#E0562C',width=3,tags='editor-search')
@@ -1683,6 +1832,7 @@ class PdfEditorWindow:
                     f'將 {len(matches)} 處全部替換，確定嗎？',parent=self.win):
                 try:
                     count=self.advanced.replace_all(query,text)
+                    self.selected=[]
                     self.refresh_pages()
                     self.info.set(f'已取代 {count} 處。Ctrl+Z 可復原。')
                 except Exception as exc:messagebox.showerror('取代失敗',str(exc),parent=self.win)
@@ -1731,6 +1881,7 @@ class PdfEditorWindow:
              '將辨識圖片中的繁體中文與英文，並保留原有文字。\n原稿不會被覆寫。確定？',parent=self.win):return
         try:
             amount=self.advanced.ocr_scanned_pages(language='chi_tra+eng')
+            self.selected=[]
             self.refresh_pages()
             self.info.set(f'OCR 已處理 {amount} 頁（仍需另存或套用編輯）。')
         except Exception as exc:messagebox.showerror('OCR 無法執行',str(exc),parent=self.win)

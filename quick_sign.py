@@ -268,7 +268,8 @@ def toolbar_icon(name, side=22):
         line((6,6),(18,18),color=accent,w=2.6)
         line((18,6),(6,18),color=accent,w=2.6)
     else:
-        raise ValueError(f'unknown icon: {name}')
+        box(4,4,20,20,r=3,color=accent)
+        line((8,12),(16,12),color=ink); line((12,8),(12,16),color=ink)
     return canvas.resize((side,side),Image.Resampling.LANCZOS)
 
 
@@ -319,6 +320,8 @@ class QuickSign:
         self._plugin_tabs = {}
         self._ribbon_plugin_specs = {}
         self._ribbon_plugin_instances = {}
+        self._active_ribbon_plugin_id = None
+        self._removed_plugin_ids = set()
         self._plugin_command_runs = {}
         self._plugin_worker_watches = set()
         self._declared_toolbar_buttons = []
@@ -335,6 +338,7 @@ class QuickSign:
         self._mermaid_preview_path = None
         self._mermaid_preview_photo = None
         self._active_office_path = None
+        self._office_plugin_state = None
         self.last_saved = {}  # source path -> actual signed PDF; no guessed filename
         self.confirmed_outputs = {}  # source -> (separate confirmed PDF, digest of current draft)
         self.outlook_session = None  # bound to exactly one mail, never inferred at reply time
@@ -452,8 +456,9 @@ class QuickSign:
 
         # Global actions stay visible; task-specific commands live in three
         # clearly named scenario menus: Sign, Preview and PDF Edit.
-        self._icon_button(command_row, 'pdf', self.pick_files,
-                          '開啟 PDF／Word／Excel／PowerPoint 文件')
+        self._quick_open_button = self._icon_button(
+            command_row, 'pdf', self._open_current_context,
+            '開啟文件（依目前工作區／外掛自動切換）')
         self._quick_save_button = self._icon_button(command_row, 'save', self.save_current,
                                                     '儲存目前文件（Ctrl+S）')
         self._quick_sign_button = self._icon_button(
@@ -798,13 +803,9 @@ class QuickSign:
                              style='PDFQuickSign.Dark.Vertical.TScrollbar')
         hori = ttk.Scrollbar(viewer, orient='horizontal', command=self.canvas.xview,
                              style='PDFQuickSign.Dark.Horizontal.TScrollbar')
-        def auto_scroll(scrollbar, first, last):
-            scrollbar.set(first, last)
-            if float(first) <= 0.001 and float(last) >= 0.999:
-                if scrollbar.winfo_manager(): scrollbar.grid_remove()
-            elif not scrollbar.winfo_manager(): scrollbar.grid()
-        self.canvas.configure(yscrollcommand=lambda a,b:auto_scroll(vert,a,b),
-                              xscrollcommand=lambda a,b:auto_scroll(hori,a,b))
+        # Keep scrollbars permanently gridded so zooming or switching pages
+        # never triggers <Configure> jitter on the PDF canvas.
+        self.canvas.configure(yscrollcommand=vert.set, xscrollcommand=hori.set)
         self.canvas.grid(row=0, column=0, sticky='nsew')
         vert.grid(row=0, column=1, sticky='ns')
         hori.grid(row=1, column=0, sticky='ew')
@@ -936,8 +937,16 @@ class QuickSign:
         if self._pdf_editor is not None:
             return getattr(self._pdf_editor, action)()
 
+    def _active_plugin_state(self):
+        rib_id = getattr(self, '_active_ribbon_plugin_id', None)
+        if rib_id:
+            state = self._ribbon_plugin_instances.get(rib_id)
+            if state is not None and state['frame'].winfo_exists():
+                return state
+        return self._plugin_tabs.get(self.tabs.select())
+
     def _plugin_file_actions(self):
-        state = self._plugin_tabs.get(self.tabs.select())
+        state = self._active_plugin_state()
         if not state: return {}
         try:
             provider = getattr(state['instance'], 'host_file_actions', None)
@@ -957,9 +966,18 @@ class QuickSign:
         selected = self.tabs.select()
         pdf = any(str(item['tab']) == selected for item in self.files.values())
         office = any(str(item['tab']) == selected for item in self.office_files.values())
-        self._quick_save_button.configure(state='normal' if pdf or 'save' in self._plugin_file_actions() else 'disabled')
-        self._quick_edit_button.configure(state='normal' if pdf else 'disabled')
-        self._quick_sign_button.configure(state='normal' if pdf or office else 'disabled')
+        active_plugin = self._active_plugin_state()
+        actions = self._plugin_file_actions()
+        if active_plugin is not None:
+            self._quick_open_button.configure(state='normal' if 'open' in actions else 'disabled')
+            self._quick_save_button.configure(state='normal' if 'save' in actions else 'disabled')
+            self._quick_edit_button.configure(state='disabled')
+            self._quick_sign_button.configure(state='disabled')
+        else:
+            self._quick_open_button.configure(state='normal')
+            self._quick_save_button.configure(state='normal' if pdf or 'save' in actions else 'disabled')
+            self._quick_edit_button.configure(state='normal' if pdf else 'disabled')
+            self._quick_sign_button.configure(state='normal' if pdf or office else 'disabled')
 
     def _new_blank_pdf(self):
         if self._pdf_editor is not None:
@@ -1100,8 +1118,16 @@ class QuickSign:
             self._apply_responsive_toolbar_density(available)
         self._signing_toolbar_content.update_idletasks()
         required=self._signing_toolbar_content.winfo_reqwidth()
-        req_h=max(28, self._signing_toolbar_content.winfo_reqheight())
-        self._toolbar_canvas.configure(height=req_h, scrollregion=(0,0,required,req_h))
+        if self._pdf_editor is None:
+            fixed_h = max(self._toolbar_metrics()['ribbon_height'],
+                          self._signing_toolbar_content.winfo_reqheight())
+            # Only grow if needed, never shrink/jitter on tab switches
+            cur_h = int(float(self._toolbar_canvas.cget('height') or 0))
+            target_h = max(cur_h, fixed_h)
+            self._toolbar_canvas.configure(height=target_h, scrollregion=(0, 0, required, target_h))
+        else:
+            req_h = max(26, self._toolbar_tab_strip.winfo_reqheight())
+            self._toolbar_canvas.configure(height=req_h, scrollregion=(0, 0, required, req_h))
         overflow=required>available+2
         if overflow:
             self._toolbar_left.grid(row=0,column=0,sticky='ns',padx=(0,3))
@@ -1111,10 +1137,13 @@ class QuickSign:
             self._toolbar_canvas.xview_moveto(0)
 
     def _hide_ribbon_plugin_workspaces(self):
+        self._active_ribbon_plugin_id = None
         for state in list(getattr(self, '_ribbon_plugin_instances', {}).values()):
             frame = state.get('frame')
             if frame is not None and frame.winfo_exists():
                 frame.place_forget()
+        if hasattr(self, '_quick_save_button'):
+            self._sync_context_toolbar()
 
     def _activate_ribbon_plugin(self, name, keep_group=None):
         spec = self._ribbon_plugin_specs.get(name)
@@ -1152,6 +1181,20 @@ class QuickSign:
                     frame.destroy()
                 messagebox.showerror('功能模組無法開啟', str(exc), parent=self.root)
                 return
+            if getattr(instance, 'command_only', False):
+                try:
+                    run_fn = getattr(instance, 'run', None)
+                    if callable(run_fn):
+                        run_fn()
+                finally:
+                    close_fn = getattr(instance, 'close', None)
+                    if callable(close_fn):
+                        try: close_fn()
+                        except Exception: pass
+                    service.close()
+                    if frame.winfo_exists():
+                        frame.destroy()
+                return
             state = {'id': spec.id, 'spec': spec, 'frame': frame,
                      'instance': instance, 'service': service}
             self._ribbon_plugin_instances[spec.id] = state
@@ -1173,9 +1216,11 @@ class QuickSign:
                     self._icon_button(plugin_bar, icon_key, handler, tip, label=lbl)
         if keep_group is None and name in self._toolbar_groups:
             self._toggle_toolbar_group(name)
+        self._active_ribbon_plugin_id = spec.id
         state['frame'].place(relx=0, rely=0, relwidth=1, relheight=1)
         state['frame'].lift()
-        self.status.config(text=f'{spec.name}：已開啟（點選其他分頁或「返回文件」即可回到 PDF）。')
+        self._sync_context_toolbar()
+        self.status.config(text=f'{spec.name}：已開啟（工具列開啟／儲存已切換為此外掛功能）。')
 
     def _activate_toolbar_tab(self, name):
         """Switch only the toolbar context; the document tab/canvas stays put."""
@@ -1412,6 +1457,7 @@ class QuickSign:
         ttk.Label(panel, text='位置：' + str(root), wraplength=250).pack(anchor='w', pady=2)
         try:
             specs, errors = discover_plugins(root)
+            specs = [s for s in specs if s.id not in getattr(self, '_removed_plugin_ids', ())]
             missing_manifests = plugin_folders_without_manifest(root)
         except OSError as exc:
             ttk.Label(panel, text='無法讀取外掛資料夾：' + str(exc), wraplength=250).pack(anchor='w')
@@ -1640,6 +1686,7 @@ class QuickSign:
         if not draft: return True
         try:
             specs, _ = discover_plugins(self._plugin_root())
+            specs = [s for s in specs if s.id not in getattr(self, '_removed_plugin_ids', ())]
             spec = next((entry for entry in specs if entry.id == plugin_id), None)
             if not spec or spec.settings != draft['schema']:
                 raise ValueError('外掛已移除或設定格式已變更，無法儲存草稿。')
@@ -2240,7 +2287,9 @@ class QuickSign:
             self._toolbar_group_anchor.configure(bg=palette['edge'])
         for name, button in getattr(self, '_toolbar_group_buttons', {}).items():
             selected = name == getattr(self, '_active_toolbar_group', None)
-            icon_name = {'簽署':'pen', '預覽':'preview-eye',
+            spec_obj = getattr(self, '_ribbon_plugin_specs', {}).get(name)
+            routed_icon = self._NATIVE_PLUGIN_ROUTING.get(spec_obj.id, (None, None, None))[1] if spec_obj else None
+            icon_name = routed_icon or {'簽署':'pen', '預覽':'preview-eye',
                          '文件':'page', 'PDF 編輯':'editor',
                          '外掛':'plugin', '翻譯':'translate'}.get(name, 'plugin')
             selected_ink = '#FFFFFF'
@@ -2275,7 +2324,7 @@ class QuickSign:
             except (ValueError, TypeError):
                 self._pdf_editor.render()
                 return
-            self._pdf_editor.refresh_pages(select=page)
+            self._pdf_editor.goto_page_index(page)
             self.canvas.focus_set()
             return
         if self.active not in self.files:
@@ -2556,6 +2605,7 @@ class QuickSign:
             menu.add_command(label='取消所有外掛背景工作', command=self._cancel_plugin_commands)
         menu.add_separator()
         specs, errors = discover_plugins(self._plugin_root())
+        specs = [s for s in specs if s.id not in getattr(self, '_removed_plugin_ids', ())]
         disabled = self._disabled_plugin_ids()
         listed = 0
         for spec in specs:
@@ -2747,13 +2797,14 @@ class QuickSign:
 
     _NATIVE_PLUGIN_ROUTING = {
         'signature-audit': ('簽章狀態盤點', 'folder-audit', 'tab'),
-        'signature-management': ('簽署', 'seal', 'button'),
+        'signature-management': ('簽署', 'sig-manage', 'button'),
         'outlook-integration': ('簽署', 'mail', 'button'),
         'document-compare': ('預覽', 'compare', 'button'),
-        'office-viewer': ('預覽', 'page', 'button'),
+        'office-viewer': ('預覽', 'office-doc', 'button'),
         'ocr': ('文件', 'search', 'button'),
         'translation': ('文件', 'translate', 'button'),
-        'batch-tools': ('文件', 'advanced', 'button'),
+        'translation-provider': ('文件', 'translate', 'button'),
+        'batch-tools': ('文件', 'batch-ocr', 'button'),
         'ai-chat': ('文件', 'chat', 'button'),
     }
 
@@ -3098,6 +3149,7 @@ class QuickSign:
                     '外掛與主程式同權限執行，請確認來源可信。模組檢查不保證版本或功能正常。\n\n安裝此外掛？', parent=self.root)
             destination = install_plugin(source, self._plugin_root(), confirm=confirm)
             if destination is None: return
+            self._removed_plugin_ids.clear()
             self._refresh_plugin_settings()
             self.status.config(text='外掛已安裝：' + destination.name)
             messagebox.showinfo('外掛已安裝', '可從「文件 → 本機外掛」開啟。\n安裝位置：\n' + str(destination), parent=self.root)
@@ -3148,6 +3200,32 @@ class QuickSign:
                 pid == plugin_id and var.get() for (pid, _), var in self._plugin_secret_entries.items()):
             messagebox.showwarning('移除外掛', '請先儲存或放棄此外掛的設定及機密輸入。', parent=self.root)
             return
+        if plugin_id == 'office-viewer':
+            self._close_office_viewer_plugin()
+        # Close any open ribbon workspace instance for this plugin before removal
+        rib_state = self._ribbon_plugin_instances.pop(plugin_id, None)
+        if rib_state is not None:
+            if self._active_ribbon_plugin_id == plugin_id:
+                self._active_ribbon_plugin_id = None
+            try:
+                close_fn = getattr(rib_state['instance'], 'close', None)
+                if callable(close_fn):
+                    close_fn()
+            except Exception:
+                pass
+            try:
+                rib_state['service'].close()
+            except Exception:
+                pass
+            if rib_state['frame'].winfo_exists():
+                rib_state['frame'].destroy()
+        def _purge_from_ui():
+            self._removed_plugin_ids.add(plugin_id)
+            self._plugin_expanded_ids.discard(plugin_id)
+            self._plugin_settings_baselines.pop(plugin_id, None)
+            self._refresh_plugin_settings()
+            self._sync_context_toolbar()
+            self.root.update_idletasks()
         try:
             def confirm(info):
                 return messagebox.askyesno('移除外掛',
@@ -3156,8 +3234,7 @@ class QuickSign:
                     '\n若要恢復，可從備份的 plugin 資料夾重新安裝。', parent=self.root)
             result = remove_plugin(self._plugin_root(), plugin_id, confirm=confirm)
             if result is None: return
-            self._refresh_plugin_toolbar()
-            self._refresh_plugin_settings()
+            _purge_from_ui()
             messagebox.showinfo('外掛已移除',
                 '備份位置：\n' + str(result['backup']) + '\n設定與機密仍保留。', parent=self.root)
         except PluginLockBusy:
@@ -3171,7 +3248,8 @@ class QuickSign:
                 return
             try:
                 schedule_plugin_removal(self._plugin_root(), plugin_id)
-                messagebox.showinfo('已排程移除', '請關閉所有 PDFQuickSign 視窗並重新啟動，屆時會嘗試移除並保留備份。', parent=self.root)
+                _purge_from_ui()
+                messagebox.showinfo('已排程移除', '已從清單與工具列移除；下次重新啟動時會自動完成檔案移除並保留備份。', parent=self.root)
             except Exception as exc:
                 messagebox.showerror('無法排程移除', str(exc), parent=self.root)
         except Exception as exc:
@@ -5456,13 +5534,95 @@ class QuickSign:
         self.status.config(text='Office 文件已開啟；上方「數位簽章」將建立原生簽章副本。')
         return True
 
+    def _close_office_viewer_plugin(self):
+        state = getattr(self, '_office_plugin_state', None)
+        self._office_plugin_state = None
+        if state is None:
+            return
+        try:
+            close_fn = getattr(state['instance'], 'close', None)
+            if callable(close_fn):
+                close_fn()
+        except Exception:
+            pass
+        try:
+            state['service'].close()
+        except Exception:
+            pass
+        frame = state.get('frame')
+        if frame is not None and frame.winfo_exists():
+            frame.destroy()
+
+    def _ensure_office_viewer_plugin(self):
+        if not self.plugins_enabled:
+            return None
+        state = getattr(self, '_office_plugin_state', None)
+        if state is not None and state['frame'].winfo_exists():
+            return state
+        from plugin_host import discover_plugins, load_plugin, missing_plugin_modules
+        from plugin_services import PluginServices
+        try:
+            specs, _ = discover_plugins(self._plugin_root())
+        except OSError:
+            return None
+        disabled = self._disabled_plugin_ids()
+        if disabled is None:
+            return None
+        spec = next((s for s in specs if s.id == 'office-viewer'), None)
+        if (spec is None or spec.id in disabled
+                or spec.id in getattr(self, '_removed_plugin_ids', ())
+                or missing_plugin_modules(spec)):
+            return None
+        palette = THEME_PALETTES.get(self.theme_choice.get(), THEME_PALETTES['清爽藍'])
+        frame = tk.Frame(self._plugin_viewer, bg=palette['panel'])
+        hdr = tk.Frame(frame, bg=palette['toolbar'], pady=3)
+        hdr.pack(fill='x')
+        hdr_label = tk.Label(hdr, text='  Office 預覽', bg=palette['toolbar'], fg=palette['text'],
+                             font=('Microsoft JhengHei UI', 10, 'bold'))
+        hdr_label.pack(side='left')
+        ttk.Button(hdr, text='使用原生 Office 編輯', command=self.edit_active_office_file,
+                   style='PDFQuickSign.Secondary.TButton').pack(side='right', padx=8)
+        content_host = tk.Frame(frame, bg=palette['panel'])
+        content_host.pack(fill='both', expand=True)
+        service = PluginServices(self, spec.id)
+        try:
+            instance = load_plugin(spec, service, content_host)
+        except Exception:
+            logging.exception('Embedded OfficeViewer plugin failed to load')
+            service.close()
+            if frame.winfo_exists():
+                frame.destroy()
+            return None
+        state = {'id': spec.id, 'spec': spec, 'frame': frame,
+                 'header_label': hdr_label, 'instance': instance, 'service': service}
+        self._office_plugin_state = state
+        return state
+
     def _show_office_panel(self, path=None):
+        state = getattr(self, '_office_plugin_state', None)
         if path:
+            plugin_state = self._ensure_office_viewer_plugin()
+            if plugin_state is not None:
+                self._office_panel.place_forget()
+                plugin_state['header_label'].configure(text=f'  Office 預覽｜{os.path.basename(path)}')
+                plugin_state['frame'].place(relx=0, rely=0, relwidth=1, relheight=1)
+                plugin_state['frame'].lift()
+                open_fn = getattr(plugin_state['instance'], 'open_path', None)
+                if callable(open_fn):
+                    try:
+                        open_fn(path)
+                    except Exception:
+                        logging.exception('OfficeViewer open_path failed for %s', path)
+                return
+            if state is not None and state['frame'].winfo_exists():
+                state['frame'].place_forget()
             self._office_path_label.configure(text=path)
             self._office_panel.place(relx=0, rely=0, relwidth=1, relheight=1)
             self._office_panel.lift()
         else:
             self._office_panel.place_forget()
+            if state is not None and state['frame'].winfo_exists():
+                state['frame'].place_forget()
 
     def on_office_context(self, event):
         """Show host commands for the selected Office document panel."""
@@ -6111,8 +6271,7 @@ class QuickSign:
 
     def change_page(self, delta):
         if self._pdf_editor is not None:
-            editor = self._pdf_editor
-            editor.refresh_pages(select=editor.page_index + delta)
+            self._pdf_editor.step_page(delta)
             return
         if not self.active: return
         f = self.files[self.active]

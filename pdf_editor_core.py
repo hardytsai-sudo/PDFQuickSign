@@ -71,11 +71,17 @@ def _font_for(text: str):
     return 'china-t' if any(ord(c) > 127 for c in text) else 'helv'
 
 
-def _font_style(text, bold=False, italic=False):
+def _font_style(text, bold=False, italic=False, font_family=None):
     if any(ord(c) > 127 for c in text):
-        # Built-in CJK fallback keeps Chinese text searchable. Bold/italic
-        # depend on the document's fonts and are not fabricated.
+        # Built-in CJK fallback keeps Chinese text searchable.
         return 'china-t'
+    fam = str(font_family or '').lower()
+    if 'times' in fam or '襯線' in fam:
+        return ('tibi' if bold and italic else 'tibo' if bold else
+                'tiit' if italic else 'tiro')
+    if 'courier' in fam or '等寬' in fam:
+        return ('cobi' if bold and italic else 'cobo' if bold else
+                'coit' if italic else 'cour')
     return ('hebi' if bold and italic else 'hebo' if bold else
             'heit' if italic else 'helv')
 
@@ -243,10 +249,23 @@ class PdfEditSession:
             for item in sorted(ocr, key=lambda v: ((v['source_rect'][1]+v['source_rect'][3])/2, v['source_rect'][0])):
                 rect = pdf().Rect(item['source_rect'])
                 cy = (rect.y0 + rect.y1) / 2
-                row = next((r for r in rows if r['region'] == item.get('ocr_region') and abs(r['cy']-cy) <= max(2.0, min(r['height'], rect.height)*.45)), None)
+                def _same_ocr_row(r):
+                    if r['region'] != item.get('ocr_region'):
+                        return False
+                    v_ov = min(r['y1'], rect.y1) - max(r['y0'], rect.y0)
+                    min_h = max(1.0, min(r['height'], rect.height))
+                    return (v_ov >= 0.35 * min_h or abs(r['cy'] - cy) <= max(4.0, min_h * 0.65)) and max(r['height'], rect.height) <= min_h * 2.5
+                row = next((r for r in rows if _same_ocr_row(r)), None)
                 if row is None:
-                    row = {'cy':cy, 'height':rect.height, 'region':item.get('ocr_region'), 'items':[]}; rows.append(row)
+                    row = {'cy': cy, 'height': rect.height, 'y0': rect.y0, 'y1': rect.y1,
+                           'region': item.get('ocr_region'), 'items': []}
+                    rows.append(row)
                 row['items'].append(item)
+                n_r = len(row['items'])
+                row['cy'] = (row['cy'] * (n_r - 1) + cy) / n_r
+                row['height'] = (row['height'] * (n_r - 1) + rect.height) / n_r
+                row['y0'] = min(row['y0'], rect.y0)
+                row['y1'] = max(row['y1'], rect.y1)
             groups = []
             for row in rows:
                 current = []
@@ -255,7 +274,7 @@ class PdfEditSession:
                     if current:
                         last = pdf().Rect(current[-1]['source_rect'])
                         gap = rect.x0 - last.x1
-                        if gap > max(3.0, min(rect.height, last.height)*.8):
+                        if gap > max(8.0, min(rect.height, last.height)*1.8):
                             groups.append(current); current = []
                     current.append(item)
                 if current: groups.append(current)
@@ -264,7 +283,16 @@ class PdfEditSession:
                 boxes = [pdf().Rect(v['source_rect']) for v in group]
                 rect = pdf().Rect(min(b.x0 for b in boxes), min(b.y0 for b in boxes),
                                   max(b.x1 for b in boxes), max(b.y1 for b in boxes))
-                entry = dict(group[0], text=''.join(v['text'] for v in group),
+                joined_parts = []
+                for idx_g, v_g in enumerate(group):
+                    if idx_g > 0:
+                        prev_g = group[idx_g - 1]
+                        g_gap = float(v_g['source_rect'][0]) - float(prev_g['source_rect'][2])
+                        g_h = max(6.0, float(v_g['source_rect'][3]) - float(v_g['source_rect'][1]))
+                        if g_gap > g_h * 0.25 and prev_g['text'][-1:].isascii() and v_g['text'][:1].isascii():
+                            joined_parts.append(' ')
+                    joined_parts.append(v_g['text'])
+                entry = dict(group[0], text=''.join(joined_parts),
                              source_rect=tuple(rect), rect=tuple(self._display_rect(page, rect)),
                              ocr_text=True, ocr_parts=len(group))
                 # OCR font metrics often overstate glyph height and shift the
@@ -278,7 +306,19 @@ class PdfEditSession:
                                  origin=(ink.x0, ink.y1), fontsize=max(4, ink.height * 1.06),
                                  ocr_ink=True)
                 except (ValueError, TypeError, KeyError):
-                    pass
+                    # Raster/image-based PDF (e.g. Office->PDF or scan): Tesseract
+                    # invisible font metrics often inflate fontsize far beyond the
+                    # actual line height. Derive a realistic fontsize from rect.
+                    est_fs = max(5.0, min(72.0, rect.height * 0.92))
+                    orig_txt = entry.get('text', '')
+                    if orig_txt.strip() and rect.width > 2.0:
+                        try:
+                            w10 = pdf().get_text_length(orig_txt, fontname=_font_for(orig_txt), fontsize=10.0)
+                            if w10 > 0:
+                                est_fs = min(est_fs, max(5.0, 10.0 * rect.width / w10 * 1.04))
+                        except Exception:
+                            pass
+                    entry.update(fontsize=est_fs, origin=(rect.x0, rect.y1))
                 normal.append(entry)
             # Merge adjacent, confidently matched glyph runs on the same line.
             # Keep a table's vertical rule as a hard boundary.
@@ -409,10 +449,17 @@ class PdfEditSession:
 
                     def append_token(chars):
                         if not chars:return
+                        while chars and (not chars[0].get('c','') or chars[0].get('c','').isspace()):
+                            chars = chars[1:]
+                        while chars and (not chars[-1].get('c','') or chars[-1].get('c','').isspace()):
+                            chars = chars[:-1]
+                        if not chars:return
                         value=''.join(ch.get('c','') for ch in chars)
                         if not value.strip():return
                         boxes=[]
                         for ch in chars:
+                            if not ch.get('c','') or ch.get('c','').isspace():
+                                continue
                             try:
                                 box=pdf().Rect(ch['bbox'])
                                 if not box.is_empty and not box.is_infinite:
@@ -435,21 +482,25 @@ class PdfEditSession:
                            'block_no':block_no,'line_no':line_no,'span_no':span_no,
                            'char_count':len(chars)})
 
+                    # Keep each PDF text span intact as a single fixed object
+                    # (never split on spaces, punctuation, or CJK/Latin switches
+                    # after enlarging/reformatting). Only split on wide column gaps.
+                    span_size = max(6.0, float(span.get('size', 11) or 11))
+                    last_x1 = None
                     for char in span.get('chars',()):
-                        value=char.get('c','')
-                        if not value or value.isspace():
-                            append_token(pending);pending=[];pending_kind=None
-                        elif is_cjk(value):
-                            if pending_kind not in (None,'cjk'):
-                                append_token(pending);pending=[]
-                            pending.append(char);pending_kind='cjk'
-                        elif not value.isalnum():
-                            append_token(pending);pending=[];pending_kind=None
-                            append_token([char])
-                        else:
-                            if pending_kind not in (None,'latin'):
-                                append_token(pending);pending=[]
-                            pending.append(char);pending_kind='latin'
+                        value = char.get('c', '')
+                        if not value:
+                            continue
+                        if not value.isspace():
+                            try:
+                                cbox = pdf().Rect(char['bbox'])
+                                if last_x1 is not None and (cbox.x0 - last_x1) > max(12.0, span_size * 1.8):
+                                    append_token(pending)
+                                    pending = []
+                                last_x1 = cbox.x1
+                            except (KeyError, TypeError, ValueError):
+                                pass
+                        pending.append(char)
                     append_token(pending)
         # Broken font encodings occasionally provide usable word extraction but
         # incomplete raw character records. Add only non-overlapping word boxes
@@ -528,7 +579,7 @@ class PdfEditSession:
             return token
 
     def replace_span(self, page_index, span, new_text, fontsize=None, box_width=None,
-                     color=None, bold=False, italic=False, align='left'):
+                     color=None, bold=False, italic=False, align='left', font_family=None):
         """Replace a PDF text run from an on-page text editor, atomically.
 
         Replacement is bounded to one extracted word / character object.
@@ -536,7 +587,7 @@ class PdfEditSession:
         if not new_text or not new_text.strip():
             raise ValueError('新文字不可為空；要刪除請使用刪除選取')
         if span.get('ocr_text'):
-            return self._edit_ocr_vector(page_index, [span], replacement=new_text.rstrip('\n'), fontsize=fontsize)
+            return self._edit_ocr_vector(page_index, [span], replacement=new_text.rstrip('\n'), fontsize=fontsize, color=color)
         p = pdf()
         original = p.Rect(span.get('source_rect',span['rect']))
         font_size = max(4.0, min(float(fontsize or span['fontsize']), 96.0))
@@ -551,7 +602,7 @@ class PdfEditSession:
                 raise ValueError('字詞編輯不支援新增換行；請使用文字工具新增文字框')
             origin=span.get('origin') or (original.x0,original.y1)
             page.insert_text(origin,text,fontsize=font_size,
-                fontname=_font_style(text,bold,italic),
+                fontname=_font_style(text,bold,italic,font_family=font_family),
                 color=_rgb(span['color'] if color is None else color),overlay=True)
         self._edit(perform)
 
@@ -594,14 +645,109 @@ class PdfEditSession:
             raise ValueError('無法準確區分 OCR 文字與附近圖形，已保留原稿；請改選較短的文字。')
         return candidates[:wanted]
 
-    def _edit_ocr_vector(self, page_index, spans, replacement=None, fontsize=None):
+    @staticmethod
+    def _sample_raster_colors(page, rect):
+        """Sample background and foreground ink RGB (0..1) from a raster text box."""
+        p = pdf()
+        bg_rgb = (1.0, 1.0, 1.0)
+        fg_rgb = (0.0, 0.0, 0.0)
+        try:
+            clip = p.Rect(max(0, rect.x0 - 2), max(0, rect.y0 - 2),
+                          min(page.rect.width, rect.x1 + 2),
+                          min(page.rect.height, rect.y1 + 2))
+            pix = page.get_pixmap(clip=clip, alpha=False)
+            w, h = pix.width, pix.height
+            if w > 0 and h > 0:
+                border = []
+                for x in range(0, w, max(1, w // 8)):
+                    border.append(pix.pixel(x, 0))
+                    border.append(pix.pixel(x, h - 1))
+                for y in range(0, h, max(1, h // 4)):
+                    border.append(pix.pixel(0, y))
+                    border.append(pix.pixel(w - 1, y))
+                bg = tuple(sorted(c[ch] for c in border)[len(border) // 2] for ch in range(3))
+                bg_rgb = tuple(v / 255.0 for v in bg)
+                # Sample interior pixels farthest from background as foreground ink
+                ink = []
+                step_x = max(1, w // 40)
+                step_y = max(1, h // 16)
+                for y in range(1, max(2, h - 1), step_y):
+                    for x in range(1, max(2, w - 1), step_x):
+                        px = pix.pixel(x, y)
+                        dist = abs(px[0] - bg[0]) + abs(px[1] - bg[1]) + abs(px[2] - bg[2])
+                        if dist > 60:
+                            ink.append((dist, px))
+                if ink:
+                    ink.sort(key=lambda t: t[0], reverse=True)
+                    top = [px for _, px in ink[:max(5, len(ink) // 3)]]
+                    fg = tuple(sorted(c[ch] for c in top)[len(top) // 2] for ch in range(3))
+                    fg_rgb = tuple(v / 255.0 for v in fg)
+        except Exception:
+            pass
+        return bg_rgb, fg_rgb
+
+    def _edit_ocr_vector(self, page_index, spans, replacement=None, fontsize=None, color=None):
         p = pdf()
         if replacement is not None and ('\n' in replacement or not replacement.strip()):
             raise ValueError('請輸入單行文字。')
         page = self._page_for_content(page_index)
         masks = []
-        for span in spans:
-            masks.extend(self._ocr_vector_masks(page, span))
+        vector_mode = True
+        try:
+            for span in spans:
+                masks.extend(self._ocr_vector_masks(page, span))
+        except (ValueError, TypeError, KeyError):
+            vector_mode = False
+            masks = [p.Rect(span.get('source_rect', span['rect'])) for span in spans]
+            if not masks:
+                raise ValueError('找不到可編輯的 OCR 文字區域。')
+        if not vector_mode:
+            if replacement is not None and len(spans) != 1:
+                raise ValueError('一次只能修改一段 OCR 文字。')
+            rect = masks[0]
+            bg_rgb, sampled_fg = self._sample_raster_colors(page, rect)
+            fg_rgb = _rgb(color) if color is not None else sampled_fg
+            est_size = max(5.0, min(72.0, rect.height * 0.92))
+            orig_txt = spans[0].get('text', '')
+            if orig_txt.strip() and rect.width > 2.0:
+                try:
+                    w10 = p.get_text_length(orig_txt, fontname=_font_for(orig_txt), fontsize=10.0)
+                    if w10 > 0:
+                        est_size = min(est_size, max(5.0, 10.0 * rect.width / w10 * 1.04))
+                except Exception:
+                    pass
+            if fontsize and spans[0].get('fontsize') and abs(float(fontsize) - float(spans[0]['fontsize'])) >= 0.6:
+                glyph_size = max(5.0, min(72.0, float(fontsize)))
+            else:
+                glyph_size = est_size
+            per_mask_bg = [bg_rgb if i == 0 else self._sample_raster_colors(page, r)[0]
+                           for i, r in enumerate(masks)]
+            def perform_raster():
+                pg = self._page_for_content(page_index)
+                for r, m_bg in zip(masks, per_mask_bg):
+                    # Pad mask slightly so upper/lower anti-aliased strokes of the
+                    # original raster text are completely erased without ghosting.
+                    pad_r = p.Rect(
+                        max(0.0, r.x0 - 1.5),
+                        max(0.0, r.y0 - max(2.5, r.height * 0.22)),
+                        min(pg.rect.width, r.x1 + 2.0),
+                        min(pg.rect.height, r.y1 + max(1.5, r.height * 0.14)),
+                    )
+                    pg.add_redact_annot(pad_r, fill=m_bg, cross_out=False)
+                pg.apply_redactions(
+                    images=p.PDF_REDACT_IMAGE_PIXELS,
+                    graphics=p.PDF_REDACT_LINE_ART_NONE,
+                    text=p.PDF_REDACT_TEXT_REMOVE)
+                if replacement:
+                    fontname = _font_for(replacement)
+                    # Center replacement text vertically on the original visual line
+                    baseline_y = min(pg.rect.height - 2.0,
+                                     rect.y0 + max(glyph_size * 0.78, (rect.height + glyph_size * 0.72) * 0.5))
+                    pg.insert_text((rect.x0, baseline_y), replacement,
+                                   fontsize=glyph_size, fontname=fontname,
+                                   color=fg_rgb, overlay=True)
+            self._edit(perform_raster)
+            return
         if replacement is not None and len(spans) != 1:
             raise ValueError('一次只能修改一段 OCR 文字。')
         left, right = min(r.x0 for r in masks), max(r.x1 for r in masks)
@@ -641,13 +787,14 @@ class PdfEditSession:
                         raise ValueError('新文字太長，無法放入原位置；已保留原稿。')
                 else:
                     glyph_size_adjusted = glyph_size
+                vec_fg = _rgb(color) if color is not None else self._sample_raster_colors(page, p.Rect(left, top, right, bottom))[1]
                 page.insert_text((left, bottom-.4), replacement, fontname=fontname,
-                                 fontsize=glyph_size_adjusted, color=(0, 0, 0), overlay=True)
+                                 fontsize=glyph_size_adjusted, color=vec_fg, overlay=True)
         self._edit(perform)
         return True
 
     def insert_text(self, page_index, x, y, text, fontsize=12, width=230, height=100,
-                    color='#000000', bold=False, italic=False, align='left'):
+                    color='#000000', bold=False, italic=False, align='left', font_family=None):
         if not text or not text.strip(): raise ValueError('請輸入文字')
         p=pdf()
         def perform():
@@ -656,16 +803,56 @@ class PdfEditSession:
                         min(page.rect.height-3,float(y)+float(height)))
             rect=self._content_rect(page,display_rect)
             if rect.width<30 or rect.height<15: raise ValueError('頁面剩餘空間不足')
-            leftover=page.insert_textbox(rect,text,fontname=_font_style(text,bold,italic),
+            leftover=page.insert_textbox(rect,text,fontname=_font_style(text,bold,italic,font_family=font_family),
                          fontsize=float(fontsize),color=_rgb(color),
                          align={'left':0,'center':1,'right':2}.get(align,0),lineheight=1.2)
             if leftover<0: raise ValueError('文字超出框線，已取消新增')
         self._edit(perform)
 
-    def reformat_spans(self,page_index,spans,color=None,bold=False,italic=False,align='left',fontsize=None):
+    def reformat_spans(self,page_index,spans,color=None,bold=False,italic=False,align='left',fontsize=None,font_family=None):
         if not spans:return False
         if any(item.get('ocr_text') for item in spans):
-            raise ValueError('OCR 搜尋文字覆蓋在原始圖形上，無法安全修改原圖的文字格式。')
+            p = pdf()
+            page_ref = self._page_for_content(page_index)
+            ocr_entries = []
+            for item in spans:
+                if item.get('kind', 'text') != 'text' or not item.get('text', '').strip():
+                    continue
+                r = p.Rect(item.get('source_rect', item['rect']))
+                bg_rgb, sampled_fg = self._sample_raster_colors(page_ref, r)
+                fg_rgb = _rgb(color) if color is not None else sampled_fg
+                size = float(fontsize) if fontsize is not None else float(item.get('fontsize', r.height * 0.92))
+                if not 4 <= size <= 96:
+                    raise ValueError('字級需在 4～96 範圍內')
+                ocr_entries.append((item, r, bg_rgb, fg_rgb, size))
+            if not ocr_entries:
+                return False
+            def perform_ocr_reformat():
+                pg = self._page_for_content(page_index)
+                for item, r, bg_rgb, _fg, _sz in ocr_entries:
+                    if item.get('ocr_text'):
+                        pad_r = p.Rect(
+                            max(0.0, r.x0 - 1.5),
+                            max(0.0, r.y0 - max(2.5, r.height * 0.22)),
+                            min(pg.rect.width, r.x1 + 2.0),
+                            min(pg.rect.height, r.y1 + max(1.5, r.height * 0.14)),
+                        )
+                        pg.add_redact_annot(pad_r, fill=bg_rgb, cross_out=False)
+                    else:
+                        pg.add_redact_annot(r, fill=False, cross_out=False)
+                pg.apply_redactions(
+                    images=p.PDF_REDACT_IMAGE_PIXELS,
+                    graphics=p.PDF_REDACT_LINE_ART_NONE,
+                    text=p.PDF_REDACT_TEXT_REMOVE)
+                for item, r, _bg, fg_rgb, size in ocr_entries:
+                    txt = item['text']
+                    baseline_y = min(pg.rect.height - 2.0,
+                                     r.y0 + max(size * 0.78, (r.height + size * 0.72) * 0.5))
+                    pg.insert_text((r.x0, baseline_y), txt, fontsize=size,
+                                   fontname=_font_style(txt, bold, italic, font_family=font_family),
+                                   color=fg_rgb, overlay=True)
+            self._edit(perform_ocr_reformat)
+            return True
         p=pdf()
         boxlist=[]
         for item in spans:
@@ -686,7 +873,7 @@ class PdfEditSession:
                 if not 4<=size<=96:raise ValueError('字級需在 4～96 範圍內')
                 origin=item.get('origin') or (rect.x0,rect.y1)
                 page.insert_text(origin,text,fontsize=size,
-                     fontname=_font_style(text,bold,italic),
+                     fontname=_font_style(text,bold,italic,font_family=font_family),
                      color=_rgb(item['color'] if color is None else color),overlay=True)
         self._edit(perform)
         return True
@@ -847,14 +1034,17 @@ class PdfEditSession:
     def _check_separate_objects(self, all_items, selected_keys, selected):
         """Avoid redacting unrelated overlapping content, rather than damaging it."""
         image_only = bool(selected) and all(item['kind'] == 'image' for item in selected)
+        text_only = bool(selected) and all(item['kind'] == 'text' for item in selected)
         for candidate in all_items:
             if (candidate['kind'], candidate['index']) in selected_keys:
                 continue
             # Raster pictures are a separate PDF content category. Moving or
             # deleting an image must NOT redact underlying text or annotations.
-            # Overlapping other images remains blocked, since image redaction
-            # cannot target one image safely in that case.
+            # Likewise, moving/deleting visible text placed over a slide/scan
+            # background image uses PDF_REDACT_IMAGE_NONE and must not be blocked.
             if image_only and candidate['kind'] != 'image':
+                continue
+            if text_only and candidate['kind'] == 'image':
                 continue
             rect = pdf().Rect(candidate['rect'])
             for item in selected:
@@ -901,8 +1091,61 @@ class PdfEditSession:
             return True
         p = pdf()
         all_items, selected, keys = self._resolve_objects(page_index, selections)
+        if all(item.get('ocr_text') for item in selected):
+            scale = float(scale)
+            dx, dy = float(dx), float(dy)
+            if not .25 <= scale <= 5:
+                raise ValueError('縮放範圍為 25%～500%')
+            if abs(dx) < .01 and abs(dy) < .01 and abs(scale - 1) < .001:
+                return False
+            page_ref = self._page_for_content(page_index)
+            page_rect = page_ref.rect
+            rects = [p.Rect(item['rect']) for item in selected]
+            box = p.Rect(min(r.x0 for r in rects), min(r.y0 for r in rects),
+                         max(r.x1 for r in rects), max(r.y1 for r in rects))
+            ax, ay = tuple(anchor) if anchor is not None else (box.x0, box.y0)
+            ocr_moves = []
+            for item, original in zip(selected, rects):
+                target = p.Rect(ax + (original.x0 - ax) * scale + dx,
+                                ay + (original.y0 - ay) * scale + dy,
+                                ax + (original.x1 - ax) * scale + dx,
+                                ay + (original.y1 - ay) * scale + dy)
+                if (target.x0 < 0 or target.y0 < 0 or target.x1 > page_rect.width
+                        or target.y1 > page_rect.height or target.width < 1 or target.height < 1):
+                    raise ValueError('移動／縮放會超出 PDF 頁面範圍，已取消')
+                src_r = p.Rect(item.get('source_rect', original))
+                bg_rgb, fg_rgb = self._sample_raster_colors(page_ref, src_r)
+                new_fs = max(5.0, min(96.0, float(item.get('fontsize', src_r.height * 0.92)) * scale))
+                ocr_moves.append((item, src_r, target, bg_rgb, fg_rgb, new_fs))
+            def perform_ocr_move():
+                pg = self._page_for_content(page_index)
+                for _item, src_r, _target, bg_rgb, _fg_rgb, _fs in ocr_moves:
+                    pad_r = p.Rect(
+                        max(0.0, src_r.x0 - 1.5),
+                        max(0.0, src_r.y0 - max(2.5, src_r.height * 0.22)),
+                        min(pg.rect.width, src_r.x1 + 2.0),
+                        min(pg.rect.height, src_r.y1 + max(1.5, src_r.height * 0.14)),
+                    )
+                    pg.add_redact_annot(pad_r, fill=bg_rgb, cross_out=False)
+                pg.apply_redactions(
+                    images=p.PDF_REDACT_IMAGE_PIXELS,
+                    graphics=p.PDF_REDACT_LINE_ART_NONE,
+                    text=p.PDF_REDACT_TEXT_REMOVE)
+                for item, _src_r, target, _bg_rgb, fg_rgb, new_fs in ocr_moves:
+                    txt = item.get('text', '')
+                    if not txt.strip():
+                        continue
+                    src_target = self._content_rect(pg, target)
+                    fontname = _font_for(txt)
+                    baseline_y = min(pg.rect.height - 2.0,
+                                     src_target.y0 + max(new_fs * 0.78, (src_target.height + new_fs * 0.72) * 0.5))
+                    pg.insert_text((src_target.x0, baseline_y), txt,
+                                   fontsize=new_fs, fontname=fontname,
+                                   color=fg_rgb, overlay=True)
+            self._edit(perform_ocr_move)
+            return True
         if any(item.get('ocr_text') for item in selected):
-            raise ValueError('OCR 搜尋文字覆蓋在原始圖形上，無法安全移動或縮放原圖文字。')
+            raise ValueError('請單獨移動 OCR 文字，勿與一般物件混合選取。')
         self._check_separate_objects(all_items, keys, selected)
         scale = float(scale)
         dx, dy = float(dx), float(dy)
@@ -937,8 +1180,10 @@ class PdfEditSession:
                     page.add_redact_annot(source_original, fill=False, cross_out=False)
             if any(item['kind'] != 'annotation' for item,_,_ in placements):
                 image_only = all(item['kind'] == 'image' for item,_,_ in placements)
+                text_only = all(item['kind'] == 'text' for item,_,_ in placements)
                 page.apply_redactions(
                     images=(p.PDF_REDACT_IMAGE_REMOVE if image_only
+                            else p.PDF_REDACT_IMAGE_NONE if text_only
                             else p.PDF_REDACT_IMAGE_PIXELS),
                     graphics=p.PDF_REDACT_LINE_ART_NONE,
                     text=(p.PDF_REDACT_TEXT_NONE if image_only
@@ -1003,8 +1248,10 @@ class PdfEditSession:
                         fill=False, cross_out=False)
             if any(entry['kind'] != 'annotation' for entry in selected):
                 image_only = all(entry['kind'] == 'image' for entry in selected)
+                text_only = all(entry['kind'] == 'text' for entry in selected)
                 page.apply_redactions(
                     images=(p.PDF_REDACT_IMAGE_REMOVE if image_only
+                            else p.PDF_REDACT_IMAGE_NONE if text_only
                             else p.PDF_REDACT_IMAGE_PIXELS),
                     graphics=p.PDF_REDACT_LINE_ART_NONE,
                     text=(p.PDF_REDACT_TEXT_NONE if image_only

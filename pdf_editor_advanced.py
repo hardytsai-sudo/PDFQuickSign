@@ -402,33 +402,113 @@ class AdvancedPdfTools:
                         scale_x = original_rect.width / ocr[0].rect.width
                         scale_y = original_rect.height / ocr[0].rect.height
                         added = 0
+                        # Collect all non-duplicate characters across the ENTIRE page first,
+                        # then cluster by visual row (y-center) so Tesseract block/line splits
+                        # never break a single sentence into fragments.
+                        all_chars = []
                         for block in ocr[0].get_text('rawdict')['blocks']:
                             for line in block.get('lines', ()):
                                 for span in line.get('spans', ()):
-                                    chunks, pending = [], []
                                     for char in span.get('chars', ()):
-                                        box = char['bbox']
+                                        c_txt = char.get('c', '')
+                                        if not c_txt:
+                                            continue
+                                        box = char.get('bbox')
+                                        if not box or len(box) != 4:
+                                            continue
                                         area = p.Rect(original_rect.x0 + box[0] * scale_x,
                                                       original_rect.y0 + box[1] * scale_y,
                                                       original_rect.x0 + box[2] * scale_x,
                                                       original_rect.y0 + box[3] * scale_y)
+                                        if area.is_empty or area.is_infinite or area.height < 3.5:
+                                            continue
                                         duplicate = any((area & word).get_area() > .5 * area.get_area()
                                                         for word in existing_words if not word.is_empty and area.get_area() > 0)
-                                        if duplicate:
-                                            if pending: chunks.append(pending); pending = []
-                                        else:
-                                            pending.append(char)
-                                    if pending: chunks.append(pending)
-                                    for chunk in chunks:
-                                        value = ''.join(c['c'] for c in chunk)
-                                        if not value.strip(): continue
-                                        x, y = chunk[0]['origin']
-                                        page.insert_text((original_rect.x0 + x * scale_x,
-                                                          original_rect.y0 + y * scale_y),
-                                            value, fontsize=max(1, span['size'] * scale_y),
-                                            fontname='china-t' if any(ord(c) > 127 for c in value) else 'helv',
-                                            render_mode=3, overlay=True)
-                                        added += 1
+                                        if not duplicate:
+                                            all_chars.append((c_txt, area))
+                        # Deduplicate overlapping ghost/noise chars emitted by Tesseract
+                        # without ever dropping adjacent real CJK characters.
+                        deduped = []
+                        for c_txt, area in sorted(all_chars, key=lambda item: (any(ord(ch) > 127 for ch in item[0]), item[1].get_area()), reverse=True):
+                            is_cjk = any(ord(ch) > 127 for ch in c_txt)
+                            a_area = max(1e-6, area.get_area())
+                            skip = False
+                            for prev_txt, prev_a in deduped:
+                                inter = (area & prev_a).get_area()
+                                if inter <= 0:
+                                    continue
+                                prev_cjk = any(ord(ch) > 127 for ch in prev_txt)
+                                min_a = max(1e-6, min(a_area, prev_a.get_area()))
+                                if not is_cjk and prev_cjk:
+                                    # Drop ASCII ghost/noise overlapping a CJK glyph
+                                    if inter > 0.20 * min_a:
+                                        skip = True
+                                        break
+                                else:
+                                    # Only drop true duplicates (same-position overlap > 72%)
+                                    if inter > 0.72 * min_a:
+                                        skip = True
+                                        break
+                            if not skip:
+                                deduped.append((c_txt, area))
+                        # Cluster characters into visual rows using vertical overlap
+                        visual_rows = []
+                        for c_txt, area in sorted(deduped, key=lambda item: ((item[1].y0 + item[1].y1) * 0.5, item[1].x0)):
+                            cy = (area.y0 + area.y1) * 0.5
+                            def _same_row(r):
+                                v_ov = min(r['y1'], area.y1) - max(r['y0'], area.y0)
+                                min_h = max(1.0, min(r['h'], area.height))
+                                return (v_ov >= 0.35 * min_h or abs(r['cy'] - cy) <= max(3.5, min_h * 0.65)) and max(r['h'], area.height) <= min_h * 2.3
+                            row = next((r for r in visual_rows if _same_row(r)), None)
+                            if row is None:
+                                row = {'cy': cy, 'h': area.height, 'y0': area.y0, 'y1': area.y1, 'chars': []}
+                                visual_rows.append(row)
+                            row['chars'].append((c_txt, area))
+                            n_c = len(row['chars'])
+                            row['cy'] = (row['cy'] * (n_c - 1) + cy) / n_c
+                            row['h'] = (row['h'] * (n_c - 1) + area.height) / n_c
+                            row['y0'] = min(row['y0'], area.y0)
+                            row['y1'] = max(row['y1'], area.y1)
+                        for row in visual_rows:
+                            line_chars = sorted(row['chars'], key=lambda item: item[1].x0)
+                            phrases, cur = [], []
+                            for c_txt, area in line_chars:
+                                if cur:
+                                    prev_txt, prev_area = cur[-1]
+                                    gap = area.x0 - prev_area.x1
+                                    avg_h = max(6.0, (area.height + prev_area.height) * 0.5)
+                                    if gap > max(9.0, avg_h * 1.8):
+                                        phrases.append(cur)
+                                        cur = []
+                                    elif (gap > avg_h * 0.25 and not prev_txt.isspace()
+                                          and not c_txt.isspace() and prev_txt.isascii() and c_txt.isascii()):
+                                        cur.append((' ', p.Rect(prev_area.x1, area.y0, area.x0, area.y1)))
+                                cur.append((c_txt, area))
+                            if cur:
+                                phrases.append(cur)
+                            for phrase in phrases:
+                                value = ''.join(ch for ch, _ in phrase).strip()
+                                if not value:
+                                    continue
+                                boxes = [r for ch, r in phrase if not ch.isspace()]
+                                if not boxes:
+                                    continue
+                                rect = p.Rect(min(r.x0 for r in boxes), min(r.y0 for r in boxes),
+                                              max(r.x1 for r in boxes), max(r.y1 for r in boxes))
+                                fontname = 'china-t' if any(ord(c) > 127 for c in value) else 'helv'
+                                # Calibrate fontsize to match actual visual size (CJK bboxes are tight)
+                                fs = max(5.0, min(72.0, rect.height * 0.92))
+                                try:
+                                    w10 = p.get_text_length(value, fontname=fontname, fontsize=10.0)
+                                    if w10 > 0 and rect.width > 2.0:
+                                        fs = min(fs, max(5.0, 10.0 * rect.width / w10 * 1.04))
+                                except Exception:
+                                    pass
+                                baseline_y = min(original_rect.y1 - 1.0, rect.y1 - max(0.8, fs * 0.14))
+                                page.insert_text((rect.x0, baseline_y),
+                                    value, fontsize=fs, fontname=fontname,
+                                    render_mode=3, overlay=True)
+                                added += 1
                         if not page.get_text().strip():
                             raise RuntimeError('OCR 文字層未成功保存，已回復原檔')
                         if added:
