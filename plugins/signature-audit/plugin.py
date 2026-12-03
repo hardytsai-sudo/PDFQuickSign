@@ -28,6 +28,7 @@ class Plugin:
         self.job = None
         self._rows = []
         self._all_rows = []
+        self._inline_action_widgets = []
 
         self.frame = ttk.Frame(parent, padding=10)
         self.frame.pack(fill="both", expand=True)
@@ -35,15 +36,16 @@ class Plugin:
         # 資料夾選擇列
         row = ttk.Frame(self.frame)
         row.pack(fill="x", pady=(0, 6))
-        ttk.Label(row, text="資料夾", width=9).pack(side="left")
+        ttk.Label(row, text="盤點資料夾", width=10).pack(side="left")
         self.folder_var = tk.StringVar()
         doc = host.current_document()
         if doc and doc.get("path"):
             self.folder_var.set(str(Path(doc["path"]).parent))
         ttk.Entry(row, textvariable=self.folder_var).pack(side="left", fill="x", expand=True)
-        ttk.Button(row, text="選擇…", command=self._pick_folder).pack(side="left", padx=4)
-        ttk.Button(row, text="掃描", command=self._start).pack(side="left", padx=4)
-        ttk.Button(row, text="取消", command=self._cancel).pack(side="left")
+        for text, cmd in (("選擇…", self._pick_folder), ("掃描", self._start), ("取消", self._cancel)):
+            btn = ttk.Button(row, text=text, command=cmd)
+            btn.pack(side="left", padx=3)
+            self._inline_action_widgets.append(btn)
 
         # 篩選列
         frow = ttk.Frame(self.frame)
@@ -56,20 +58,22 @@ class Plugin:
         self._filter_box.bind("<<ComboboxSelected>>", lambda e: self._render())
         ttk.Label(frow, text="搜尋").pack(side="left")
         self.search_var = tk.StringVar()
-        self._search_entry = ttk.Entry(frow, textvariable=self.search_var, width=20)
+        self._search_entry = ttk.Entry(frow, textvariable=self.search_var, width=22)
         self._search_entry.pack(side="left", padx=(4, 0))
         self._search_entry.bind("<Return>", lambda e: self._render())
+        self.search_var.trace_add("write", lambda *_: self._render())
 
         # 統計列
         self.stats_var = tk.StringVar(value="")
-        ttk.Label(self.frame, textvariable=self.stats_var, anchor="w").pack(fill="x", pady=(0, 4))
+        ttk.Label(self.frame, textvariable=self.stats_var, anchor="w",
+                  font=("Microsoft JhengHei UI", 9, "bold")).pack(fill="x", pady=(0, 4))
 
         # Treeview 彙總表
         body = ttk.Frame(self.frame)
         body.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(body, columns=self.COLUMNS, show="headings", selectmode="browse")
         widths = {"name": 280, "status": 140, "signers": 220, "signed_at": 140,
-                  "count": 50, "verification": 170}
+                  "count": 50, "verification": 170, "ltv": 150}
         for col in self.COLUMNS:
             self.tree.heading(col, text=self.HEADERS[col])
             self.tree.column(col, width=widths.get(col, 100), anchor="w")
@@ -78,12 +82,34 @@ class Plugin:
         self.tree.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
 
-        # 底部：CSV 匯出
+        # 底部：狀態與備用匯出鈕
         brow = ttk.Frame(self.frame)
         brow.pack(fill="x", pady=(6, 0))
-        ttk.Button(brow, text="匯出 CSV", command=self._export_csv).pack(side="left")
-        self.status_var = tk.StringVar(value="選擇資料夾後按「掃描」開始批次盤點（唯讀，不修改檔案）")
+        export_btn = ttk.Button(brow, text="匯出 CSV", command=self._export_csv)
+        export_btn.pack(side="left")
+        self._inline_action_widgets.append(export_btn)
+        self.status_var = tk.StringVar(value="選擇資料夾後按「開始掃描」進行批次盤點（唯讀，不修改檔案）")
         ttk.Label(brow, textvariable=self.status_var, anchor="w").pack(side="left", padx=10)
+
+    def ribbon_actions(self):
+        """Expose native ribbon buttons for the main application toolbar."""
+        return [
+            ("選擇資料夾", "folder", "選擇要盤點簽章狀態的資料夾", self._pick_folder),
+            ("開始掃描", "search", "掃描資料夾內所有文件的簽章與 LTV 狀態", self._start),
+            ("取消掃描", "dismiss", "取消目前進行中的掃描作業", self._cancel),
+            ("匯出 CSV", "save", "將目前的盤點彙總結果匯出為 CSV 檔案", self._export_csv),
+        ]
+
+    def set_ribbon_hosted(self, hosted=True):
+        """Hide redundant inline buttons when actions live in the main ribbon."""
+        for widget in self._inline_action_widgets:
+            try:
+                if hosted:
+                    widget.pack_forget()
+                elif not widget.winfo_manager():
+                    widget.pack(side="left", padx=3)
+            except tk.TclError:
+                pass
 
     def _pick_folder(self):
         path = filedialog.askdirectory(parent=self.parent)
@@ -95,8 +121,11 @@ class Plugin:
             return
         folder = self.folder_var.get().strip()
         if not folder:
-            self.status_var.set("請先選擇資料夾。")
-            return
+            self._pick_folder()
+            folder = self.folder_var.get().strip()
+            if not folder:
+                self.status_var.set("請先選擇資料夾。")
+                return
         self._all_rows = []
         self._render()
         self.status_var.set("掃描中…")

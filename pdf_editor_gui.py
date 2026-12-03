@@ -948,12 +948,18 @@ class PdfEditorWindow:
         if kind=='insert_text':
             x0,y0=min(first[0],last[0]),min(first[1],last[1])
             w,h=abs(dx),abs(dy)
-            if w<30:w=230
-            if h<15:h=85
+            fs = max(6, min(72, int(self.font_size.get())))
+            dragged = (w >= 30 or h >= 18)
+            if not dragged:
+                w = max(84, fs * 6.5)
+                h = max(18, fs * 1.45)
+            else:
+                w = max(48, w)
+                h = max(18, h)
             page=self.session.doc[self.page_index]
             rect=(x0,y0,min(page.rect.width-3,x0+w),
                         min(page.rect.height-3,y0+h))
-            self._start_inline(None,rect)
+            self._start_inline(None,rect,auto_grow=not dragged)
             return
         if kind=='insert_image':
             filename=filedialog.askopenfilename(parent=self.win,title='選擇插入圖片',
@@ -1135,7 +1141,43 @@ class PdfEditorWindow:
                     fill='#1769D1',width=2,tags='editor-inline')
         self.canvas.tag_raise('editor-inline')
 
-    def _start_inline(self,item=None,rect=None):
+    def _auto_resize_new_inline(self, event=None):
+        """Smoothly grow the Word-like inline text box to fit typed content."""
+        item = getattr(self, '_inline', None)
+        if not item or item.get('existing') or item.get('canvas_id') is None:
+            return
+        try:
+            text = item['edit'].get('1.0', 'end-1c')
+            size_px = max(8, round(float(item['font_size']) * self.scale))
+            font = tkfont.Font(family=self.font_family, size=-size_px)
+            lines = text.split('\n') or ['']
+            page_rect = self.session.doc[self.page_index].rect
+            max_w_pt = max(40.0, page_rect.width - item['rect'][0] - 4.0)
+            max_h_pt = max(18.0, page_rect.height - item['rect'][1] - 4.0)
+            if item.get('auto_grow', True):
+                longest_px = max((font.measure(line) for line in lines), default=0)
+                desired_w_pt = max(item['min_width'], (longest_px + 22) / max(0.1, self.scale))
+                w_pt = min(desired_w_pt, max_w_pt)
+            else:
+                w_pt = item['width']
+            line_h_px = max(size_px + 5, font.metrics('linespace') + 3)
+            # Account for wrapped lines when text exceeds current box width
+            avail_px = max(24.0, w_pt * self.scale - 10.0)
+            visual_lines = sum(max(1, math.ceil(max(1, font.measure(line)) / avail_px)) for line in lines)
+            desired_h_pt = max(item['min_height'], (visual_lines * line_h_px + 8) / max(0.1, self.scale))
+            h_pt = min(desired_h_pt, max_h_pt)
+            item['width'] = w_pt
+            item['height'] = h_pt
+            item['rect'] = (item['rect'][0], item['rect'][1],
+                            item['rect'][0] + w_pt, item['rect'][1] + h_pt)
+            self.canvas.itemconfigure(
+                item['canvas_id'],
+                width=max(24, round(w_pt * self.scale)),
+                height=max(20, round(h_pt * self.scale)))
+        except (tk.TclError, ValueError):
+            pass
+
+    def _start_inline(self,item=None,rect=None,auto_grow=True):
         """Direct text editing ON the rendered PDF page, not a modal dialog."""
         if self._inline is not None:
             self._cancel_inline()
@@ -1149,60 +1191,72 @@ class PdfEditorWindow:
             content=''
         if rect is None:return
         existing=item is not None
-        width=max(40,min(float(rect[2])-float(rect[0])+(8 if existing else 40),350))
-        if existing and item.get('ocr_text'):
-            width=max(8, min(float(rect[2])-float(rect[0])+2, 350))
+        font_size=max(6,min(72,int(self.font_size.get())))
         max_right=self.session.doc[self.page_index].rect.width-rect[0]-3
-        width=min(width,max_right)
-        height=max(18,float(rect[3])-float(rect[1])+4) if existing else max(70,float(rect[3])-float(rect[1])+40)
-        if existing and item.get('ocr_text'):
-            height=max(8,float(rect[3])-float(rect[1])+1)
+        if existing:
+            width=max(40,min(float(rect[2])-float(rect[0])+8,350))
+            if item.get('ocr_text'):
+                width=max(8, min(float(rect[2])-float(rect[0])+2, 350))
+            width=min(width,max_right)
+            height=max(18,float(rect[3])-float(rect[1])+4)
+            if item.get('ocr_text'):
+                height=max(8,float(rect[3])-float(rect[1])+1)
+        else:
+            width=min(max(48.0, float(rect[2])-float(rect[0])), max_right)
+            height=max(18.0, float(rect[3])-float(rect[1]))
         # Small 8–10 pt PDF words commonly have an 11–18 px box.  The previous
         # 20 px cutoff silently cancelled editing for those visible words.
         if width<8 or height<8:return
-        font_size=max(6,min(72,int(self.font_size.get())))
+        background=self._inline_background(rect)
         if existing:
             # The Entry is only a hidden keyboard buffer. Visible text,
             # selection and caret are drawn directly on the PDF canvas.
-            background=self._inline_background(rect)
             box=edit=tk.Entry(self.win,relief='flat',bd=0,
                               highlightthickness=0,takefocus=True)
             edit.place(x=-100,y=-100,width=1,height=1)
         else:
-            # New text can be multiline, so retain a compact Text control but
-            # without the extra popup action row.
-            box=tk.Frame(self.canvas,bg='#2878F0',bd=1)
-            edit=tk.Text(box,wrap='word',undo=True,bg='white',fg='#1A2638',
-                         insertbackground='#172B46',relief='flat',bd=2,
-                         font=(self.font_family,max(8,round(font_size*self.scale))),
-                         width=max(5,int(width*self.scale/8)),
-                         height=max(2,int(height*self.scale/20)))
+            # Word-like seamless inline editor: blends with page background,
+            # thin subtle focus border, pixel-sized and auto-grows as you type.
+            size_px=max(8,round(font_size*self.scale))
+            box=tk.Frame(self.canvas,bg='#7BAEE8',bd=0,padx=1,pady=1)
+            edit=tk.Text(box,wrap='word',undo=True,bg=background,fg=self.current_color,
+                         insertbackground='#1769D1',insertwidth=2,
+                         relief='flat',bd=0,padx=3,pady=1,
+                         highlightthickness=0,
+                         font=(self.font_family,-size_px))
             edit.pack(fill='both',expand=True)
         if existing:
             canvas_id=None
         else:
             xx,yy=self._screen((rect[0],rect[1]))
-            canvas_id=self.canvas.create_window(xx,yy,window=box,anchor='nw',
-                                                  tags='editor-inline')
+            canvas_id=self.canvas.create_window(
+                xx,yy,window=box,anchor='nw',
+                width=max(24,round(width*self.scale)),
+                height=max(20,round(height*self.scale)),
+                tags='editor-inline')
         self._inline={'frame':box,'edit':edit,'item':item,'rect':rect,
                       'canvas_id':canvas_id,'font_size':font_size,
                       'existing':existing,'width':width,'height':height,
-                      'background':self._inline_background(rect),
+                      'min_width':width,'min_height':height,
+                      'auto_grow':bool(auto_grow),
+                      'background':background,
                       'foreground':self._inline_foreground(item)}
         edit.insert(0,content) if existing else edit.insert('1.0',content)
         edit.focus_set()
-        if existing:
-            self.win.after_idle(edit.focus_force)
+        self.win.after_idle(edit.focus_force)
         if existing:
             edit.icursor('end')
             self._redraw_inline()
             edit.bind('<KeyRelease>',self._redraw_inline)
             edit.bind('<Return>',lambda e:self._apply_inline() or 'break')
         else:
+            edit.bind('<KeyRelease>',self._auto_resize_new_inline)
+            edit.bind('<Return>',lambda e:self._apply_inline() or 'break')
+            edit.bind('<Shift-Return>',lambda e:(edit.insert('insert','\n'), self._auto_resize_new_inline(), 'break')[2])
             edit.bind('<Control-Return>',lambda e:self._apply_inline() or 'break')
         edit.bind('<Escape>',lambda e:self._cancel_inline() or 'break')
         self.info.set('原位文字編輯：直接輸入，Enter 或點其他位置套用，Esc 取消。'
-                      if existing else '直接在 PDF 頁面輸入新文字，Ctrl+Enter 套用，Esc 取消。')
+                      if existing else '直接打字即可插入文字：Enter 套用、Shift+Enter 換行、Esc 取消。')
 
     def _update_inline_font(self, *args):
         item = getattr(self, '_inline', None)
@@ -1213,8 +1267,10 @@ class PdfEditorWindow:
                     item['font_size'] = size
                     self._redraw_inline()
                 else:
+                    item['font_size'] = size
                     item['edit'].configure(font=(self.font_family,
-                                            max(8, round(size*self.scale))))
+                                            -max(8, round(size*self.scale))))
+                    self._auto_resize_new_inline()
             except (ValueError, tk.TclError):
                 pass
 

@@ -1116,7 +1116,7 @@ class QuickSign:
             if frame is not None and frame.winfo_exists():
                 frame.place_forget()
 
-    def _activate_ribbon_plugin(self, name):
+    def _activate_ribbon_plugin(self, name, keep_group=None):
         spec = self._ribbon_plugin_specs.get(name)
         if spec is None:
             return
@@ -1134,13 +1134,23 @@ class QuickSign:
                 self._plugin_last_document = os.path.abspath(current)
             service = PluginServices(self, spec.id)
             frame = tk.Frame(self._plugin_viewer, bg=palette['panel'])
+            # Subtle unified top strip when hosted inside a built-in group so user can return in 1 click
+            if keep_group is not None:
+                hdr = tk.Frame(frame, bg=palette['toolbar'], pady=3)
+                hdr.pack(fill='x')
+                tk.Label(hdr, text=f'  {spec.name}', bg=palette['toolbar'], fg=palette['text'],
+                         font=('Microsoft JhengHei UI', 10, 'bold')).pack(side='left')
+                ttk.Button(hdr, text='← 返回文件', command=self._hide_ribbon_plugin_workspaces,
+                           style='PDFQuickSign.Secondary.TButton').pack(side='right', padx=8)
+            content_host = tk.Frame(frame, bg=palette['panel'])
+            content_host.pack(fill='both', expand=True)
             try:
-                instance = load_plugin(spec, service, frame)
+                instance = load_plugin(spec, service, content_host)
             except Exception as exc:
                 service.close()
                 if frame.winfo_exists():
                     frame.destroy()
-                messagebox.showerror('外掛無法開啟', str(exc), parent=self.root)
+                messagebox.showerror('功能模組無法開啟', str(exc), parent=self.root)
                 return
             state = {'id': spec.id, 'spec': spec, 'frame': frame,
                      'instance': instance, 'service': service}
@@ -1161,13 +1171,11 @@ class QuickSign:
                 self._toolbar_divider(plugin_bar)
                 for lbl, icon_key, tip, handler in actions_fn():
                     self._icon_button(plugin_bar, icon_key, handler, tip, label=lbl)
-                self._icon_button(
-                    plugin_bar, 'settings', lambda: self.show_settings('外掛'),
-                    '管理、安裝或更新本機外掛', label='管理外掛')
-        self._toggle_toolbar_group(name)
+        if keep_group is None and name in self._toolbar_groups:
+            self._toggle_toolbar_group(name)
         state['frame'].place(relx=0, rely=0, relwidth=1, relheight=1)
         state['frame'].lift()
-        self.status.config(text=f'{spec.name}：已切換至工作區（上方工具列提供操作功能）。')
+        self.status.config(text=f'{spec.name}：已開啟（點選其他分頁或「返回文件」即可回到 PDF）。')
 
     def _activate_toolbar_tab(self, name):
         """Switch only the toolbar context; the document tab/canvas stays put."""
@@ -1773,7 +1781,7 @@ class QuickSign:
                  font=('Microsoft JhengHei UI', 10, 'bold')).pack(side='left')
         r=row(panel)
         self.profile_add_btn = btn(r, '＋ 新增 Profile', self.add_profile)
-        self.profile_del_btn = btn(r, '－ 刪除 Profile', self.delete_profile, 'PDFQuickSign.Danger.TButton')
+        self.profile_del_btn = btn(r, '－ 刪除', self.delete_profile, 'PDFQuickSign.Danger.TButton')
         heading(panel, '簽章樣式')
         r=row(panel); lab(r, '類型')
         self.stamp_kind_combo = ttk.Combobox(
@@ -1790,7 +1798,7 @@ class QuickSign:
         self.stamp_color_preview.pack(side='left', padx=(5,3), ipady=7)
         btn(r, '選色…', self.pick_stamp_color)
         self.stamp_color.trace_add('write', self._refresh_stamp_color_preview)
-        ttk.Label(panel, text='以上是內建簽章類型，不需要從清單刪除。要刪除 PDF 上的圓形章，請先點選該章，再使用下方「刪除頁面上的選取簽章」。',
+        ttk.Label(panel, text='支援圖片／純文字／圖文混合／長方形原子章／圓形章／圓形日期章。',
                   wraplength=280).pack(anchor='w',padx=12,pady=4)
         heading(panel, '圖片及方向')
         r=row(panel)
@@ -1808,7 +1816,7 @@ class QuickSign:
         spin(r, self.width_mm, 10, 120, 2); lab(r, 'mm')
         heading(panel, '簽名操作')
         r=row(panel)
-        btn(r, '刪除頁面上的選取簽章', self.delete_selected, 'PDFQuickSign.Danger.TButton')
+        btn(r, '刪除選取', self.delete_selected, 'PDFQuickSign.Danger.TButton')
         btn(r, '清除此頁', self.clear_page, 'PDFQuickSign.Danger.TButton')
         ttk.Label(panel, text='點選簽名後，拖曳右下角藍色方塊調整整組大小（日期同步縮放）。\n新尺寸自動記入目前 Profile，下一筆插入沿用；既有其他簽名不變。',
                   wraplength=270).pack(anchor='w', padx=12, pady=(4, 2))
@@ -2204,6 +2212,7 @@ class QuickSign:
         apply(self.root)
         self._sync_toolbar_group_colors()
         for state in (list(getattr(self, '_plugin_tabs', {}).values()) +
+                      list(getattr(self, '_ribbon_plugin_instances', {}).values()) +
                       list(getattr(self, '_plugin_command_runs', {}).values())):
             frame = state.get('frame')
             if frame is not None and frame.winfo_exists():
@@ -2736,8 +2745,20 @@ class QuickSign:
             if self.settings_group.get() not in self._settings_groups:
                 self._select_settings_group('簽署設定')
 
+    _NATIVE_PLUGIN_ROUTING = {
+        'signature-audit': ('簽章狀態盤點', 'folder-audit', 'tab'),
+        'signature-management': ('簽署', 'seal', 'button'),
+        'outlook-integration': ('簽署', 'mail', 'button'),
+        'document-compare': ('預覽', 'compare', 'button'),
+        'office-viewer': ('預覽', 'page', 'button'),
+        'ocr': ('文件', 'search', 'button'),
+        'translation': ('文件', 'translate', 'button'),
+        'batch-tools': ('文件', 'advanced', 'button'),
+        'ai-chat': ('文件', 'chat', 'button'),
+    }
+
     def _sync_plugin_ribbon_tab(self, specs, disabled):
-        """Expose each installed & enabled workspace plugin as a native top-level ribbon tab."""
+        """Integrate installed plugins seamlessly into native ribbon tabs & toolbars."""
         if not hasattr(self, '_toolbar_tab_strip') or not hasattr(self, '_toolbar_command_row'):
             return
         from plugin_host import missing_plugin_modules
@@ -2749,38 +2770,66 @@ class QuickSign:
                 if spec.commands and all(c.surfaces == ('external',) for c in spec.commands):
                     continue
                 active_specs.append(spec)
-        desired_names = {spec.name: spec for spec in active_specs}
-        # Remove tabs for plugins that are no longer active
-        for old_name in list(self._ribbon_plugin_specs):
-            if old_name not in desired_names:
-                old_spec = self._ribbon_plugin_specs.pop(old_name)
-                inst_state = self._ribbon_plugin_instances.pop(old_spec.id, None)
-                if inst_state is not None:
-                    try:
-                        close_fn = getattr(inst_state['instance'], 'close', None)
-                        if callable(close_fn):
-                            close_fn()
-                    except Exception:
-                        pass
-                    inst_state['service'].close()
-                    if inst_state['frame'].winfo_exists():
-                        inst_state['frame'].destroy()
-                if old_name in self._toolbar_group_buttons:
-                    btn = self._toolbar_group_buttons.pop(old_name)
-                    self._toolbar_icon_widgets[:] = [x for x in self._toolbar_icon_widgets if x[0] is not btn]
-                    if btn.winfo_exists():
-                        btn.destroy()
+        # Clear previously injected native plugin buttons inside built-in groups
+        for btn in list(getattr(self, '_native_plugin_group_buttons', [])):
+            self._responsive_toolbar_meta.pop(btn, None)
+            self._toolbar_icon_widgets[:] = [x for x in self._toolbar_icon_widgets if x[0] is not btn]
+            if btn.winfo_exists():
+                btn.destroy()
+        self._native_plugin_group_buttons = []
+
+        desired_tabs = {}
+        for spec in active_specs:
+            route = self._NATIVE_PLUGIN_ROUTING.get(spec.id)
+            if route and route[2] == 'button' and route[0] in self._toolbar_groups:
+                target_group, icon_key, _ = route
+                self._ribbon_plugin_specs[spec.name] = spec
+                more_btn = self._plugin_group_more_buttons.get(target_group)
+                btn = self._icon_button(
+                    self._toolbar_groups[target_group], icon_key,
+                    lambda tab_name=spec.name: self._activate_ribbon_plugin(tab_name, keep_group=target_group),
+                    f'{spec.name}：在同一個工作區直接開啟', label=spec.name[:10])
+                if more_btn is not None and more_btn.winfo_exists():
+                    btn.pack_configure(before=more_btn)
+                self._native_plugin_group_buttons.append(btn)
+            else:
+                desired_tabs[spec.name] = spec
+
+        # Remove standalone ribbon tabs for plugins no longer active or moved to buttons
+        for old_name in list(self._toolbar_group_buttons):
+            if old_name in ('簽署', '預覽', '文件', 'PDF 編輯'):
+                continue
+            if old_name not in desired_tabs:
+                old_spec = self._ribbon_plugin_specs.pop(old_name, None)
+                if old_spec is not None:
+                    inst_state = self._ribbon_plugin_instances.pop(old_spec.id, None)
+                    if inst_state is not None:
+                        try:
+                            close_fn = getattr(inst_state['instance'], 'close', None)
+                            if callable(close_fn):
+                                close_fn()
+                        except Exception:
+                            pass
+                        inst_state['service'].close()
+                        if inst_state['frame'].winfo_exists():
+                            inst_state['frame'].destroy()
+                btn = self._toolbar_group_buttons.pop(old_name)
+                self._toolbar_icon_widgets[:] = [x for x in self._toolbar_icon_widgets if x[0] is not btn]
+                if btn.winfo_exists():
+                    btn.destroy()
                 if old_name in self._toolbar_groups:
                     frame = self._toolbar_groups.pop(old_name)
                     if frame.winfo_exists():
                         frame.destroy()
                 if self._active_toolbar_group == old_name:
                     self._toggle_toolbar_group('簽署')
-        # Add or refresh native top-level ribbon tabs for each active plugin
-        for name, spec in desired_names.items():
+
+        # Add standalone native ribbon tabs (e.g. 簽章狀態盤點 or custom workspace plugins)
+        for name, spec in desired_tabs.items():
             self._ribbon_plugin_specs[name] = spec
             if name not in self._toolbar_group_buttons:
-                icon_key = 'folder-audit' if spec.id == 'signature-audit' else 'plugin'
+                route = self._NATIVE_PLUGIN_ROUTING.get(spec.id)
+                icon_key = route[1] if route else 'plugin'
                 image = ImageTk.PhotoImage(toolbar_icon(icon_key, self._toolbar_metrics()['icon']), master=self.root)
                 self._icon_images[f'group:{name}'] = image
                 button = tk.Button(
@@ -2802,9 +2851,6 @@ class QuickSign:
                 self._icon_button(
                     plugin_bar, icon_key, lambda tab_name=name: self._activate_ribbon_plugin(tab_name),
                     f'開啟 {name} 工作區', label=f'開啟{name[:10]}')
-                self._icon_button(
-                    plugin_bar, 'settings', lambda: self.show_settings('外掛'),
-                    '管理、安裝或更新本機外掛', label='管理外掛')
         self._sync_toolbar_group_colors()
 
     def _missing_plugin_service_pairs(self, command):
@@ -5854,6 +5900,7 @@ class QuickSign:
                 self.root.after_idle(lambda:self.tabs.select(destination))
             return
         self._sync_context_toolbar()
+        self._hide_ribbon_plugin_workspaces()
         for state in self._plugin_tabs.values():
             state['frame'].place_forget()
         if self._ocr_progress_tab is not None:
@@ -6207,9 +6254,6 @@ class QuickSign:
         if index is None:
             self.status.config(text='請先點選要刪除的簽名，再按「刪除選取簽名」或 Delete。')
             return 'break'
-        # Deletion always exits continuous placement so the next canvas click
-        # cannot immediately recreate the round stamp that was just removed.
-        self._select_pointer_mode()
         stamps = self._stamps(item, page)
         stamps.pop(index)
         if stamps:
