@@ -1,0 +1,1 @@
+{"id":"document-compare","name":"PDF 文件比較","version":"0.1.0","api_version":1,"entry":"plugin.py","runtime":{"mode":"bundled","python_paths":["runtime/python"],"integrity":"runtime.sha256"},"requires_capabilities":["runtime.integrity","runtime.bundled"]}

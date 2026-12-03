@@ -1,0 +1,287 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PDFQuickSign 文件工作區</title>
+<style>
+:root{--bg:#101c2a;--panel:#1b2d40;--panel2:#22394f;--line:#38516d;--txt:#edf5fd;--muted:#a8c0d7;--accent:#75b5f7;--hover:#2a4b6b;--good:#7fe3be;--bad:#ff9d9d;--shade:#152538}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px 'Microsoft JhengHei UI','Noto Sans TC',sans-serif}button,input,select,textarea{font:inherit}button{border:1px solid var(--line);color:var(--txt);background:var(--panel2);border-radius:7px;padding:9px 12px;cursor:pointer}button:hover{background:var(--hover)}button.primary{background:#2865a0;border-color:#4b95ce}button.important{background:#186b62;border-color:#29917f}button:disabled{opacity:.5;cursor:default}input,select,textarea{background:#14283a;color:var(--txt);border:1px solid #476681;border-radius:5px;padding:8px;width:100%}textarea{resize:vertical;min-height:84px}header{height:53px;display:flex;align-items:center;gap:12px;padding:6px 14px;background:var(--panel);border-bottom:1px solid var(--line)}.brand{font-weight:750;white-space:nowrap}.brand span{color:var(--accent)}.filename{flex:1;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}nav{display:flex;gap:2px;border-bottom:1px solid var(--line);padding:7px 12px;background:#162839;overflow:auto}nav button{border-color:transparent;white-space:nowrap;padding:8px 12px;background:transparent}nav button.active{background:#335778;border-color:#51789d}main{display:grid;grid-template-columns:minmax(315px,1fr) minmax(340px,.85fr);height:calc(100vh - 147px);gap:10px;padding:10px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:0;display:flex;flex-direction:column;overflow:hidden}.panel .head{padding:10px 13px;display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line)}h2{font-size:15px;margin:0}.panel .inner{overflow:auto;padding:15px;flex:1}.preview{background:#273c50;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:14px}.preview img{max-width:100%;box-shadow:0 3px 16px #050d189c;background:#fff}.field{display:flex;flex-direction:column;gap:5px;margin:12px 0}.field label{font-weight:650;color:#c8dced;font-size:12px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}.actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}.tip{color:var(--muted);line-height:1.55;font-size:12px}.status{color:var(--good);font-size:12px;line-height:1.5;white-space:pre-wrap;margin-top:10px}.status.error{color:var(--bad)}.section{display:none}.section.active{display:block}.output{background:var(--shade);border:1px dashed #557694;border-radius:7px;padding:10px;margin:10px 0;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto}.result img{max-width:100%;max-height:320px}.filetext{min-height:150px;max-height:330px;white-space:pre-wrap;font-size:12px;line-height:1.5}.logo{color:var(--accent);font-weight:bold}footer{height:38px;display:flex;align-items:center;gap:9px;justify-content:space-between;padding:0 12px;color:var(--muted);background:#15283a;border-top:1px solid var(--line);font-size:12px}.tiny{font-size:12px}.tag{color:var(--good);background:#1c594c;padding:3px 7px;border-radius:12px}@media(max-width:800px){main{grid-template-columns:1fr;height:auto}.panel{min-height:340px}} 
+/* R22: consistent, offline SVG icons; nav retains concise labels, critical actions retain full text. */
+button.ui-iconified{display:inline-flex;align-items:center;justify-content:center;gap:6px;vertical-align:middle}
+button.ui-iconified svg{width:17px;height:17px;stroke:currentColor;stroke-width:1.9;fill:none;stroke-linecap:round;stroke-linejoin:round;flex:none}
+button.ui-icononly{font-size:0;padding:8px;min-width:35px;min-height:35px}
+button.ui-icononly svg{width:20px;height:20px}
+nav button{display:inline-flex;align-items:center;gap:6px;padding:6px 10px}
+
+/* R23: entire, existing service UIs, not reconstructed mini tools. */
+body.full-viewport{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+body.full-viewport > header,body.full-viewport > nav,body.full-viewport > footer{flex-shrink:0}
+body.full-viewport > #externalWorkspace{height:auto;flex:1;min-height:0}
+
+#localWorkspace[hidden],#externalWorkspace[hidden]{display:none!important}
+.external-shell{height:calc(100vh - 127px);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+.external-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.external-heading{min-width:180px;display:flex;flex-direction:column;gap:2px;white-space:nowrap;overflow:hidden}
+.external-heading strong{font-size:14px}.external-heading small{color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.external-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.external-actions button{padding:7px 10px;font-size:12px;white-space:nowrap}
+.external-area{position:relative;flex:1;min-height:160px;background:#fff}
+.external-frames,.external-frame{position:absolute;inset:0;width:100%;height:100%;border:0}
+.external-frame{display:none;background:#fff}.external-frame.active{display:block}
+.external-message{height:100%;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;text-align:center;background:var(--panel);color:var(--txt)}
+.external-message[hidden]{display:none!important}
+.external-note{padding:5px 13px;border-top:1px solid var(--line);color:var(--muted);font-size:11px;min-height:25px}
+@media(max-width:1000px){.external-toolbar{align-items:flex-start;flex-direction:column}.external-actions{justify-content:flex-start}.external-shell{height:calc(100vh - 127px)}}
+
+.full-return{position:fixed;right:14px;bottom:49px;z-index:18;display:none}.full-return[hidden]{display:none!important}
+body:has(#localWorkspace:not([hidden])):has(nav button[data-tab="translation"].active) .full-return,
+body:has(#localWorkspace:not([hidden])):has(nav button[data-tab="ocr"].active) .full-return,
+body:has(#localWorkspace:not([hidden])):has(nav button[data-tab="mermaid"].active) .full-return,
+body:has(#localWorkspace:not([hidden])):has(nav button[data-tab="chat"].active) .full-return{display:block}
+
+/* R23 same-version: compact host controls, all external application features kept. */
+.external-toolbar{padding:4px 9px;gap:6px;min-height:39px}
+.external-heading{min-width:100px;flex:1}.external-heading strong{font-size:12px}
+.external-heading small{display:none}
+.external-actions{gap:3px;flex-wrap:nowrap;max-width:80vw;overflow:auto}
+.external-actions button.ui-icononly{padding:5px!important;min-height:29px;min-width:30px;border-radius:5px}
+.external-actions button.ui-icononly svg{width:18px;height:18px}
+.external-note{height:20px;min-height:20px;padding:3px 9px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+header>button{min-width:34px}header>button.ui-icononly{padding:5px!important}
+footer .actions button{padding:5px 8px}
+@media(max-width:780px){.external-heading{display:none}nav button{padding:4px 7px!important}}
+</style></head>
+<body><header><div class="brand">◈ <span>PDFQuickSign</span> · 文件工作區</div><div class="filename" id="filename">未開啟文件</div><button title="開啟本機 PDF、Word、PowerPoint、Excel" onclick="document.getElementById('file').click()">▱ 開啟文件</button><input id="file" type="file" accept=".pdf,.doc,.docx,.pptx,.xls,.xlsx" hidden onchange="uploadFile(event)"><button title="檢查翻譯、Mermaid、AI PC 與 OCR 服務" onclick="tab('settings');checkServices()">檢查服務</button><button title="返回本文件預覽（不丟棄修改）" onclick="backToDocument()">返回文件</button><button title="連線設定" onclick="tab('settings')">⚙</button></header>
+<nav id="nav"><button data-tab="document" class="active" onclick="tab('document')">▣ 文件</button><button data-tab="translation" onclick="tab('translation')">⚑ 翻譯</button><button data-tab="ocr" onclick="tab('ocr')">▧ OCR</button><button data-tab="mermaid" onclick="tab('mermaid')">◇ Mermaid</button><button data-tab="chat" onclick="tab('chat')">✦ AI Chat</button><button data-tab="settings" onclick="tab('settings')">⚙ 服務設定</button></nav>
+<main id="localWorkspace"><div class="panel"><div class="head"><h2>文件預覽 <span id="label" class="tiny"></span></h2><div class="actions" style="margin:0"><button title="上一頁" onclick="movePage(-1)">❮</button><span id="pagecount">—</span><button title="下一頁" onclick="movePage(1)">❯</button></div></div><div class="inner preview" id="previewBox"><div class="tip">開啟 PDF 後顯示即時頁面預覽；Office 原檔不會先轉成 PDF，直接交給原格式翻譯服務。</div></div></div>
+<div class="panel"><div class="head"><h2 id="modeTitle">文件操作</h2><span class="tag" id="safeLabel">原稿不覆蓋</span></div><div class="inner">
+<section class="section active" id="document"><p class="tip">選取左側預覽查看文件。完成編輯後按「送回簽署」才交給 PDFQuickSign；不會自動執行憑證簽章。</p><div class="field"><label>目前頁面文字（可框選複製供 AI Chat）</label><textarea class="filetext" id="pageText" readonly placeholder="可選取文字；掃描 PDF 先執行 OCR"></textarea></div><div class="actions"><button onclick="copySelected()">▣ 複製選取文字</button><button onclick="tab('chat')">✦ 詢問 AI</button><button onclick="tab('translation')">⚑ 翻譯本文件</button></div></section>
+<section class="section" id="translation"><p class="tip">直接傳送原格式 PDF／DOCX／PPTX／XLSX。PowerPoint 翻譯保留投影片與文字框結構，由既有翻譯服務負責版面檢核；結果先預覽，原檔不覆蓋。</p><div class="pair"><div class="field"><label>來源</label><select id="sourceLang"><option>auto</option><option>繁體中文</option><option>英文</option><option>日文</option><option>法文</option><option>簡體中文</option></select></div><div class="field"><label>目標</label><select id="targetLang"><option>英文</option><option>繁體中文</option><option>日文</option><option>法文</option><option>簡體中文</option></select></div></div><div class="field"><label>翻譯範圍</label><select id="translateScope"><option value="document">整份文件（保持原格式）</option><option value="page">目前 PDF 頁面文字</option><option value="selection">已選取的文字</option></select></div><div class="pair"><div class="field"><label>翻譯策略</label><select id="layoutMode"><option value="semantic">語意優先</option><option value="layout">排版優先</option><option value="balanced">平衡</option></select></div><div class="field"><label>輸出</label><select id="bilingual"><option value="false">單語</option><option value="true">雙語</option></select></div></div><button class="primary" onclick="startTranslate()">⚑ 開始翻譯</button><div class="output" id="translateState">尚未開始</div><div class="actions"><button onclick="showTranslatedPreview()">◉ 譯文預覽</button><button class="important" onclick="downloadTranslated()">↓ 確認接收譯文</button></div><div class="result" id="translationImage"></div><div class="actions"><button onclick="applyTranslatedNote()">✓ 將選取／本頁譯文加入 PDF 註解</button></div></section>
+<section class="section" id="ocr"><p class="tip">僅處理掃描影像、建立可搜尋文字層；有原生文字的頁面會跳過。OCR 不等於翻譯，缺少 Tesseract 時明確顯示錯誤。</p><div class="field"><label>OCR 語言包</label><select id="ocrLang"><option value="eng">English</option><option value="chi_tra+eng">繁體中文＋英文</option><option value="jpn+eng">日文＋英文</option><option value="fra+eng">法文＋英文</option></select></div><button class="primary" onclick="runOCR()">▧ 辨識掃描 PDF</button></section>
+<section class="section" id="mermaid"><p class="tip">沿用現有 Mermaid Studio 的排版及圖形產生 API。圖先預覽，再確認是否插入 PDF；不會重新建立第二套 Mermaid 引擎。</p><div class="field"><label>Mermaid 需求或原始碼</label><textarea id="mermaidText" style="min-height:170px" placeholder="例如：建立文件審查流程：編輯 → 複核 → 憑證簽署"></textarea></div><div class="field"><label>模式</label><select id="mermaidKind"><option value="request">自然語言需求</option><option value="code">Mermaid 原始碼</option></select></div><button class="primary" onclick="renderMermaid()">◇ 產生預覽</button><div class="result" id="mermaidImage"></div><div class="pair"><div class="field"><label>插入頁次</label><input id="mermaidPage" type="number" min="1" value="1"></div><div class="field"><label>圖表寬度（PDF pt）</label><input id="mermaidWidth" type="number" min="21" max="2000" value="270"></div></div><button class="important" onclick="insertMermaid()">⊕ 確認插入 PDF 副本</button></section>
+<section class="section" id="chat"><p id="chatModeHint" class="tip" hidden></p><p class="tip">AI 只閱讀你明確指定的目前文件／目前頁／選取文字。回覆先預覽；按「確認套用」才會以可編輯 PDF 註解寫入副本，可復原。文件與問題只會在按「送出」後傳至指定 AI 服務。</p><div class="field"><label>閱讀範圍</label><select id="chatScope"><option value="page">目前頁面</option><option value="selection">選取文字</option><option value="document">整份文件</option></select></div><div class="field"><label>你的問題</label><textarea id="chatQuestion" placeholder="請摘要目前頁的重點及需要複核的內容"></textarea></div><div class="actions"><button class="primary" onclick="chatAsk()">✦ 送出 AI Chat</button><button onclick="setScopeSelection()">▣ 使用選取文字</button></div><div class="output" id="chatResult">尚無 AI 回答</div><div class="actions"><button class="important" onclick="applyChat()">✓ 確認加入 PDF 註解</button><button onclick="undo()">↶ 復原上次修改</button></div></section>
+<section class="section" id="settings"><p class="tip">填入既有地端服務網址，不新增第二套翻譯、Mermaid 或 AI 模型。HTTP 僅允許內網／Tailscale 主機；外網需要 HTTPS。</p><div class="field"><label>翻譯平台 URL（例如 http://內網主機:埠）</label><input id="translatorURL" placeholder="http://內網主機:埠"></div><div class="field"><label>Mermaid Studio URL（服務預設埠 5380）</label><input id="mermaidURL" placeholder="http://內網主機:5380"></div><div class="field"><label>OCR 完整網站網址（選填；留白使用翻譯平台網頁）</label><input id="ocrWebURL" placeholder="留白共用翻譯平台"></div>
+<div class="field"><label>文件 AI Chat 完整網站網址（選填；留白使用內建文件 AI 問答）</label><input id="chatWebURL" placeholder="留白使用 AI API 文件問答"></div>
+<div class="field"><label>AI PC OpenAI-compatible API URL（包含 /v1）</label><input id="aiURL" placeholder="http://AI-PC主機:8000/v1"></div><div class="field"><label>AI 模型</label><input id="aiModel" value="local-auto"></div><div class="actions"><button class="primary" onclick="saveSettings()">✓ 儲存服務設定</button><button type="button" onclick="checkServices()">檢查整合服務</button></div><div class="output" id="serviceCheck" role="status">尚未檢查；按檢查後僅測試基本 API 連線，不傳送文件。</div></section>
+<div class="status" id="status" role="status"></div></div></div></main>
+<section id="externalWorkspace" class="external-shell" hidden aria-label="完整外部系統頁面">
+  <div class="external-toolbar">
+    <div class="external-heading"><strong id="externalTitle">完整應用程式</strong><small id="externalInfo">顯示原始網站，保留原有功能</small></div>
+    <div class="external-actions">
+      <button type="button" title="下載目前文件的工作副本，供網站上傳使用" onclick="downloadCurrentForSite()" id="externalDownload">下載工作副本</button>
+      <button type="button" title="將外部網站完成的 PDF 匯入未簽署工作副本" onclick="document.getElementById('externalImportFile').click()" id="externalImport">匯入處理結果</button>
+      <input hidden id="externalImportFile" type="file" accept=".pdf,application/pdf" onchange="importFromSite(event)">
+      <button type="button" title="重新載入完整網頁" onclick="reloadFullSite()">重新整理</button>
+      <button type="button" title="在獨立的完整 WebView2／Edge 應用程式視窗開啟，避免內嵌限制" class="important" onclick="openFullSiteWindow()">完整視窗</button>
+      <button type="button" title="切回原本 API 操作工具（仍可切換回完整網站）" onclick="toggleSimpleMode()">備用工具</button>
+    </div>
+  </div>
+  <div class="external-area" id="externalArea">
+    <div class="external-message" id="externalMessage" hidden>
+      <strong>尚未設定網站網址</strong>
+      <p>請先在「服務設定」填入既有翻譯平台或 Mermaid Studio 網址，再切回本頁。</p>
+      <button type="button" onclick="tab('settings')">設定網站</button>
+    </div>
+    <div id="externalFrames" class="external-frames"></div>
+  </div>
+  <div class="external-note" id="externalNote">完整網站若限制 iframe，請按「完整視窗」。文件不會自動上傳；完成後可匯入處理結果，再返回簽署。</div>
+</section>
+<div class="full-return" id="fullReturn" hidden><button type="button" onclick="simpleModes[activeTab]=false;tab(activeTab)" title="顯示完整原始網站">顯示完整系統</button></div>
+<footer><span id="workspaceFlowLabel" title="原始文件不覆蓋；工作副本需確認後返回簽署">原始文件保留 · 工作副本待確認</span><div class="actions" style="margin:0"><button title="撤回最後一次工作區修改" onclick="undo()">↶ 復原</button><button title="放棄本工作區修改，還原原始文件內容（須確認）" onclick="restoreOriginal()">還原原稿</button><button title="關閉工作區並返回原本的 PDFQuickSign 主視窗" onclick="closeWorkspace()">返回主程式</button><button class="important" title="將編輯後的 PDF 副本送回 PDFQuickSign，再以憑證正式簽署" onclick="handoff()">✍ 返回簽署</button></div></footer>
+<script>
+const token=new URLSearchParams(location.search).get('token');let state={pages:0,page:1,ext:'',file:''};const $=id=>document.getElementById(id);
+function url(path){let u=new URL(path,location.href);u.searchParams.set('token',token);return u.toString()}
+async function call(path,params){let opts={headers:{'X-Workspace-Token':token}};if(params!==undefined){opts.method='POST';opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(params)}let r=await fetch(url(path),opts);let v=await r.json();if(!r.ok)throw Error(v.error||('HTTP '+r.status));return v}
+function say(msg,error=false){$('status').textContent=msg;$('status').classList.toggle('error',error)}
+async function run(fn){say('正在處理…');try{await fn()}catch(e){say(e.message,true)}}
+const FULL_TABS=new Set(['translation','ocr','mermaid','chat']);
+let activeTab='document',siteUrls={},simpleModes={},embeddedFrames=new Map();window.selectedText='';
+async function updateFullSites(){
+ const result=await call('/api/sites');
+ const next=Object.fromEntries(Object.entries(result.sites||{}).map(([key,value])=>[key,value?.url||'']));
+ // Preserve in-progress native-app state if settings did not change.
+ for(const [url,frame] of embeddedFrames){if(!Object.values(next).includes(url)){frame.remove();embeddedFrames.delete(url)}}
+ siteUrls=next;
+ if(FULL_TABS.has(activeTab))tab(activeTab);
+}
+function showFullSite(name){
+ const url=siteUrls[name]||'';
+ $('externalTitle').textContent=({translation:'完整文件翻譯平台',ocr:'完整 OCR／文件影像辨識',mermaid:'完整 Mermaid Studio',chat:'完整文件 AI Chat'}[name]);
+ $('externalInfo').textContent=url?new URL(url).host:'尚未設定完整網站網址';
+ const fallback=$('externalMessage');fallback.hidden=!!url;
+ for(const frame of embeddedFrames.values())frame.classList.remove('active');
+ if(!url)return;
+ let frame=embeddedFrames.get(url);
+ if(!frame){
+   frame=document.createElement('iframe');frame.className='external-frame';frame.title=$('externalTitle').textContent;
+   frame.referrerPolicy='no-referrer';frame.setAttribute('allow','clipboard-read; clipboard-write');
+   frame.setAttribute('loading','eager');
+   // Remote origin stays isolated: no PDFQuickSign token or JS bridge passed to it.
+   frame.src=url;
+   $('externalFrames').append(frame);embeddedFrames.set(url,frame);
+ }
+ frame.classList.add('active');
+ $('externalNote').textContent=(name==='ocr'||name==='chat')&&url===siteUrls.translation?
+     '顯示文件翻譯平台的原始完整網頁，請使用其中的 OCR／AI 功能；若網站不提供該項功能，可改用「簡易操作」。若內嵌空白請按「完整視窗」。':
+     '保留原網站完整工具列、檔案上傳與下載。內嵌空白或登入受限時，請按「完整視窗」。處理結果須自行匯入。';
+}
+function tab(name){
+ activeTab=name;
+ const noChatSite=name==='chat'&&!siteUrls.chat;
+ const full=FULL_TABS.has(name)&&!simpleModes[name]&&!noChatSite;
+ $('localWorkspace').hidden=full;$('externalWorkspace').hidden=!full;
+ document.body.classList.toggle('full-viewport',full);
+ for(let s of document.querySelectorAll('.section'))s.classList.toggle('active',s.id===name);
+ for(let b of document.querySelectorAll('nav button'))b.classList.toggle('active',b.dataset.tab===name);
+ $('modeTitle').textContent={document:'文件',translation:'文件翻譯',ocr:'影像辨識 OCR',mermaid:'Mermaid Studio',chat:'文件 AI Chat',settings:'服務設定'}[name];
+ $('fullReturn').hidden=!FULL_TABS.has(name)||!simpleModes[name]||!siteUrls[name];
+ $('chatModeHint').hidden=!(name==='chat'&&noChatSite);
+ if(noChatSite)$('chatModeHint').textContent='尚未設定專用 AI Chat 網站；目前使用既有 AI PC API 的文件問答。可在服務設定加入完整網站網址。';
+ if(full){showFullSite(name)}
+}
+function toggleSimpleMode(){simpleModes[activeTab]=true;tab(activeTab)}
+function reloadFullSite(){const u=siteUrls[activeTab];const f=embeddedFrames.get(u);if(f)f.src=u;else showFullSite(activeTab)}
+async function openFullSiteWindow(){
+ if(!siteUrls[activeTab]){say('請先設定完整網站網址',true);tab('settings');return}
+ try{
+   if(window.pywebview?.api?.open_site){const r=await window.pywebview.api.open_site(activeTab);say(r?.opened?'已開啟完整 WebView2 視窗':'開啟視窗失敗',!r?.opened)}
+   else{const r=await call('/api/external/open',{service:activeTab});say(r.opened?'已在完整應用程式視窗開啟':'開啟完整視窗失敗',!r.opened)}
+ }catch(e){
+   try{const r=await call('/api/external/open',{service:activeTab});say(r.opened?'已改用瀏覽器應用程式完整視窗':'無法開啟完整視窗',!r.opened)}
+   catch(other){say('無法開啟完整視窗：'+other.message,true)}
+ }
+}
+function downloadCurrentForSite(){
+ if(!state.file){say('請先開啟文件',true);return}
+ const link=document.createElement('a');link.href=url('/api/current/download');link.download='工作副本'+(state.ext||'.pdf');document.body.append(link);link.click();link.remove();
+ say('已下載目前工作副本；請在外部網站使用原有上傳／拖曳功能，文件不會自動傳送。');
+}
+async function importFromSite(event){
+ const file=event.target.files?.[0];event.target.value='';if(!file)return;
+ if(file.size>25*1024*1024||!file.name.toLowerCase().endsWith('.pdf')){say('只能匯入 25MB 以下 PDF',true);return}
+ if(!confirm('確認將此 PDF 匯入工作副本？原始文件不會被覆蓋；結果仍需正式憑證簽署。'))return;
+ await run(async()=>{
+   const response=await fetch(url('/api/external/import'),{method:'POST',headers:{'X-Workspace-Token':token,'Content-Type':'application/pdf'},body:file});
+   const body=await response.json();if(!response.ok)throw Error(body.error||'匯入失敗');
+   await refresh();tab('document');say('已匯入未簽署 PDF 工作副本，可使用「返回簽署」。');
+ });
+}
+
+let refreshSeq=0,pageMoveBusy=false;async function refresh(){const ticket=++refreshSeq;let v=await call('/api/info');if(ticket!==refreshSeq)return;
+ if(state.revision!==undefined&&state.revision!==v.revision){
+  window.selectedText='';
+  ++translationPollSeq;if(polling){clearInterval(polling);polling=null;}
+  $('translateState').textContent='文件已變更；請重新翻譯';
+  $('chatResult').textContent='文件已變更；請重新詢問 AI';
+  $('translationImage').replaceChildren();$('mermaidImage').replaceChildren();
+ }
+ state={pages:v.pages,page:v.page,ext:v.type,file:v.file,revision:v.revision,has_output:v.has_output};
+ $('workspaceFlowLabel').textContent=v.has_output?'原始文件已保留 · 目前是未簽署工作副本':'目前顯示原始文件 · 尚無工作副本';
+ const pageOption=$('chatScope').querySelector('option[value=page]');pageOption.textContent=v.type==='.pdf'?'目前頁面':'Office 文件全文';
+ const pageTranslate=$('translateScope').querySelector('option[value=page]');
+ pageTranslate.disabled=v.type!=='.pdf';
+ if(v.type!=='.pdf'&&$('translateScope').value==='page')$('translateScope').value='document';
+ if(v.type!=='.pdf'&&$('chatScope').value==='page')$('chatScope').value='document';
+ $('filename').textContent=v.file||'未開啟文件';$('pagecount').textContent=v.pages?`${v.page} / ${v.pages}`:'—';$('label').textContent=v.type.toUpperCase();$('translatorURL').value=v.settings.translation_url;$('mermaidURL').value=v.settings.mermaid_url;$('aiURL').value=v.settings.ai_url;$('aiModel').value=v.settings.ai_model;$('ocrWebURL').value=v.settings.ocr_web_url||'';$('chatWebURL').value=v.settings.chat_web_url||'';if(v.type==='.pdf'){ $('previewBox').innerHTML='<img id="pageImage" alt="PDF 預覽">';$('pageImage').src=url('/api/page?page='+v.page+'&_='+Date.now());let t=await call('/api/page-text?page='+v.page);if(ticket!==refreshSeq)return;$('pageText').value=t.text}else{$('previewBox').innerHTML='<p class="tip">原格式 '+v.type.toUpperCase()+' 文件已載入。可直接翻譯並預覽結果，不先轉成 PDF。</p>';let t=await call('/api/page-text');if(ticket!==refreshSeq)return;$('pageText').value=t.text}}
+function movePage(d){
+ if(state.ext!=='.pdf'||pageMoveBusy||!state.pages)return;
+ const wanted=Math.min(state.pages,Math.max(1,state.page+d));
+ if(wanted===state.page)return;
+ const rev=state.revision;pageMoveBusy=true;window.selectedText='';
+ return run(async()=>{try{
+   const t=await call('/api/page-text?page='+wanted);
+   if(state.revision!==rev)return;
+   state.page=wanted;$('pageText').value=t.text;
+   $('pagecount').textContent=`${wanted} / ${state.pages}`;
+   $('pageImage').src=url('/api/page?page='+wanted+'&_='+Date.now());
+ }finally{pageMoveBusy=false}})
+}
+async function uploadFile(e){let f=e.target.files[0];if(!f)return;return run(async()=>{if(f.size>25*1024*1024)throw Error('單檔不可超過 25 MB');let r=await fetch(url('/api/upload'),{method:'POST',headers:{'X-Workspace-Token':token,'X-File-Name':encodeURIComponent(f.name)},body:f});let v=await r.json();if(!r.ok)throw Error(v.error);await refresh();e.target.value='';say('已載入 '+f.name+'（未修改原稿）')})}
+async function saveSettings(){run(async()=>{await call('/api/settings',{translation_url:$('translatorURL').value,mermaid_url:$('mermaidURL').value,ai_url:$('aiURL').value,ai_model:$('aiModel').value,ocr_web_url:$('ocrWebURL').value,chat_web_url:$('chatWebURL').value});await updateFullSites();say('服務設定已儲存；需要時可按「檢查整合服務」')})}
+async function checkServices(){
+ return run(async()=>{
+  const panel=$('serviceCheck');panel.textContent='正在檢查 API 連線與模型清單（不傳送文件）…';
+  const result=await call('/api/integrations/check',{});
+  const labels={translation:'翻譯平台',mermaid:'Mermaid Studio',ai:'AI PC 模型路由',chat_site:'完整 Chat 網站',ocr_site:'OCR 網站',ocr_local:'本機 OCR'};
+  panel.textContent=Object.entries(result.checks||{}).map(([key,value])=>`${labels[key]||key}：${value.status}｜${value.detail}`).join('\n')+'\n'+result.notice;
+  say('整合服務基本檢查完成；未做文件端到端驗收');
+ });
+}
+let polling=null,translationPollSeq=0;async function startTranslate(){run(async()=>{
+ const requestSeq=++translationPollSeq;if(polling){clearInterval(polling);polling=null;}$('translateState').textContent='正在建立翻譯工作…';let scope=$('translateScope').value, endpoint=scope==='document'?'/api/translate/start':'/api/translate/text/start';let value={source:$('sourceLang').value,target:$('targetLang').value,mode:$('layoutMode').value,bilingual:$('bilingual').value==='true',scope,selection:window.selectedText||selection()};let v=await call(endpoint,value);if(requestSeq!==translationPollSeq)return;$('translateState').textContent='工作 ID：'+v.job+'\n正在翻譯…';if(polling)clearInterval(polling);polling=setInterval(async()=>{if(requestSeq!==translationPollSeq)return;try{let st=await call(scope==='document'?'/api/translate/status':'/api/translate/text/status');if(requestSeq!==translationPollSeq)return;$('translateState').textContent=st.status==='completed'&&scope!=='document'?st.result:JSON.stringify({status:st.status,done:st.done,files:st.files,records:st.records,warnings:st.warnings,error:st.error},null,2);if(st.status==='completed'||st.status==='failed'){clearInterval(polling);polling=null;if(st.status==='completed')say(scope==='document'?'譯文已完成，可預覽並確認接收':'文字譯文已完成，可複製或確認加入 PDF 註解')}}catch(e){if(requestSeq!==translationPollSeq)return;clearInterval(polling);polling=null;say(e.message,true)}},1700);say('翻譯已送出，正在等待結果')})}
+function showTranslatedPreview(){ $('translationImage').innerHTML='<p class="tip">正在載入譯文第一頁…</p>';let img=document.createElement('img');img.onload=()=>$('translationImage').replaceChildren(img);img.onerror=()=>$('translationImage').textContent='尚無可用譯文預覽';img.src=url('/api/translate/preview?page=0&_='+Date.now())}
+async function downloadTranslated(){run(async()=>{let v=await call('/api/translate/download',{});$('translateState').textContent=`已取得譯文 ${v.file}\n${v.reason}`;let a=document.createElement('a');a.href=url(v.download);a.download=v.file;document.body.appendChild(a);a.click();a.remove();if(v.type==='.pdf'){await refresh();say('PDF 譯文副本已載入。需要正式簽署時按「返回簽署」。')}else say('原格式譯文可由下載功能存到本機；不會替換原稿。')})}
+async function applyTranslatedNote(){run(async()=>{if(!confirm('確認將文字譯文加入 PDF 註解（不是憑證數位簽章）？'))return;await call('/api/translate/text/apply',{page:state.page});await refresh();say('譯文已加入 PDF 註解，可復原')})}
+async function runOCR(){run(async()=>{let v=await call('/api/ocr',{language:$('ocrLang').value});await refresh();say(v.pages_recognized?`已辨識 ${v.pages_recognized} 頁，建立可搜尋的未簽署副本`:'全部頁面已有文字，無需 OCR')})}
+async function renderMermaid(){run(async()=>{$('mermaidImage').replaceChildren();let v=await call('/api/mermaid/render',{text:$('mermaidText').value,kind:$('mermaidKind').value});let img=document.createElement('img');img.src=url(v.preview);$('mermaidImage').replaceChildren(img);say('圖表已產生預覽；按確認才會插入 PDF')})}
+async function insertMermaid(){run(async()=>{await call('/api/mermaid/insert',{page:Number($('mermaidPage').value),width:Number($('mermaidWidth').value)});await refresh();say('Mermaid 圖表已插入工作副本，原稿未變更')})}
+function selection(){let a=$('pageText');return a.value.substring(a.selectionStart,a.selectionEnd)}
+function setScopeSelection(){let t=selection();if(!t){say('請先在「文件」頁選取文字',true);return}window.selectedText=t;$('chatScope').value='selection';$('translateScope').value='selection';say('已選取 '+t.length+' 字供 AI Chat 使用')}
+async function copySelected(){let t=selection();if(!t){say('請先在頁面文字中選取內容',true);return}try{if(!navigator.clipboard?.writeText)throw Error('此視窗不允許剪貼簿寫入');await navigator.clipboard.writeText(t);say('已複製選取文字')}catch(e){say('複製未完成；請選取文字後按 Ctrl+C：'+e.message,true)}}
+async function chatAsk(){run(async()=>{$('chatResult').textContent='AI 正在讀取目前文件…';let v=await call('/api/chat',{question:$('chatQuestion').value,scope:$('chatScope').value,selection:window.selectedText||selection()});$('chatResult').textContent=v.answer+(v.truncated?'\n\n⚠ 本次僅讀取文件前 20,000 字，答案不能代表全文。':'');say('AI 答案已預覽；尚未修改 PDF'+(v.truncated?'（內容超出可讀範圍）':''))})}
+async function applyChat(){run(async()=>{if(!confirm('確認將 AI 回答新增為 PDF 註解？這不是數位簽章。'))return;await call('/api/chat/apply',{page:state.page});await refresh();say('AI 結果已新增為註解，可按復原取消')})}
+async function undo(){run(async()=>{await call('/api/undo',{});await refresh();say('已復原本工作區最後一次修改')})}
+function backToDocument(){tab('document');refresh();say('已返回本文件預覽；工作副本仍保留，不會修改原始文件。')}
+async function restoreOriginal(){
+ if(!confirm('要放棄本次工作區的修改及 AI／翻譯暫存結果，還原原始文件嗎？原始檔本身不會被修改。'))return;
+ await run(async()=>{await call('/api/restore-original',{});await refresh();tab('document');say('工作副本已還原為原始文件，先前暫存修改已放棄。')});
+}
+async function closeWorkspace(){
+ if(state.has_output&&!confirm('目前工作副本尚有修改。若未「返回簽署」或下載檔案，關閉將放棄這些修改。仍要返回主程式嗎？'))return;
+ if(window.pywebview?.api?.close_workspace){
+   const result=await window.pywebview.api.close_workspace();
+   if(!result?.closed)say('請關閉此工作區視窗，原 PDFQuickSign 主視窗仍在。',true);
+ }else{say('請關閉本工作區視窗，原 PDFQuickSign 主視窗仍在；原始文件不會變動。');try{window.close()}catch(e){}}
+}
+async function handoff(){run(async()=>{
+ if(state.ext!=='.pdf'){say('Office 原格式結果請先下載，在主視窗「開啟」DOCX／XLSX／PPTX 再進行憑證簽署；不會以 PDF 取代原格式。',true);return}
+ if(!state.has_output){say('尚未修改本文件，可直接按「返回主程式」；原稿仍在主視窗。');return}
+ if(!confirm('將未簽署 PDF 工作副本送回主程式，等待個人憑證簽署？'))return;
+ let v=await call('/api/handoff',{});say(v.reason+'；請切回原本 PDFQuickSign 視窗。')})}
+// Built-in icon glyphs are SVG paths, not Unicode substitute text or a network-loaded font.
+const WORKSPACE_ICONS={
+ folder:'<path d="M3 7V5h6l2 2h10v12H3z"/><path d="M3 10h18"/>',
+ settings:'<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
+ document:'<path d="M6 2h9l4 4v16H6z"/><path d="M14 2v5h5M9 12h7M9 16h7"/>',
+ translation:'<path d="M3 6h12M9 3v3M6 9c1 4 4 7 8 8M14 9c-1 3-3 5-6 7M13 21l5-12 4 12M15 17h5"/>',
+ ocr:'<path d="M4 8V4h5M15 4h5v4M4 16v4h5M15 20h5v-4M8 11h8M8 14h8"/>',
+ mermaid:'<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="9" y="15" width="6" height="6" rx="1"/><path d="M9 6h6M18 9v3l-6 3M6 9v3l6 3"/>',
+ chat:'<path d="M20 11a8 8 0 0 1-8 8H5l2-4a8 8 0 1 1 13-4z"/><path d="M9 11h6"/>',
+ left:'<path d="m15 18-6-6 6-6"/>',right:'<path d="m9 18 6-6-6-6"/>',
+ copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
+ download:'<path d="M12 3v13m-5-5 5 5 5-5M4 18v3h16v-3"/>',
+ check:'<path d="m4 12 5 5L20 6"/>',
+ undo:'<path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-1"/>',
+ save:'<path d="M5 3h12l4 4v14H3V3zM7 3v7h10V3M7 21v-8h10v8"/>',
+ preview:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+ signature:'<path d="M3 20h18M7 16 17 6l2 2L9 18l-4 1zM16 7l2-2 2 2-2 2"/>',
+ search:'<circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/>',
+ external:'<path d="M14 3h7v7M10 14 21 3"/><path d="M20 13v7H4V4h7"/>',
+ reload:'<path d="M20 6v6h-6M4 18v-6h6"/><path d="M6 9a7 7 0 0 1 12-3l2 6M4 12l2 6a7 7 0 0 0 12-3"/>'
+};
+function workspaceIconize(){
+ const calls={"tab('settings')":'settings',"tab('chat')":'chat',"tab('translation')":'translation',
+ "movePage(-1)":'left',"movePage(1)":'right',"copySelected()":'copy',
+ "startTranslate()":'translation',"showTranslatedPreview()":'preview',
+ "downloadTranslated()":'download',"applyTranslatedNote()":'check',
+ "runOCR()":'ocr',"renderMermaid()":'mermaid',"insertMermaid()":'check',
+ "chatAsk()":'chat',"setScopeSelection()":'copy',"applyChat()":'check',
+ "undo()":'undo',"handoff()":'signature',"backToDocument()":'document',"restoreOriginal()":'undo',"closeWorkspace()":'left',"saveSettings()":'save',
+ "downloadCurrentForSite()":'download',"reloadFullSite()":'reload',
+ "openFullSiteWindow()":'external',"toggleSimpleMode()":'settings',"checkServices()":'search',"tab('settings');checkServices()":'search'};
+ for(const btn of document.querySelectorAll('button')){
+  const raw=(btn.getAttribute('onclick')||'').trim();
+  const icon=btn.dataset.tab||calls[raw]|| (raw.includes("getElementById('file').click()")||raw.includes("getElementById('externalImportFile').click()")?'folder':null);
+  if(!icon || !WORKSPACE_ICONS[icon] || btn.querySelector('svg'))continue;
+  const label=btn.getAttribute('title')||btn.textContent.trim();
+  btn.title=label;
+  btn.setAttribute('aria-label',label);
+  btn.classList.add('ui-iconified');
+  if(btn.closest('header') || raw==='reloadFullSite()' || raw==='downloadCurrentForSite()' || raw==='movePage(-1)' || raw==='movePage(1)' || raw==="tab('settings')" && !btn.dataset.tab || icon==='folder' && raw.includes('file')){
+   btn.classList.add('ui-icononly');
+   btn.setAttribute('aria-label',label);
+  }
+  const svg='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">'+WORKSPACE_ICONS[icon]+'</svg>';
+  btn.insertAdjacentHTML('afterbegin',svg);
+  if(btn.closest('.external-actions'))btn.classList.add('ui-icononly');
+ }
+}
+workspaceIconize();
+
+refresh().then(updateFullSites).catch(e=>say(e.message,true));
+</script></body></html>

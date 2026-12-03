@@ -1,0 +1,1 @@
+{"id":"signature-audit","name":"簽章狀態盤點","version":"0.2.0","api_version":1,"entry":"plugin.py","runtime":{"mode":"host"},"commands":[{"id":"summary","label":"批次盤點彙總","group":"document","mode":"workspace"}]}

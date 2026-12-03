@@ -1,0 +1,8 @@
+{
+  "id": "example",
+  "name": "外掛框架示範",
+  "version": "1.0.0",
+  "api_version": 1,
+  "entry": "plugin.py",
+  "runtime": {"mode": "host"}
+}

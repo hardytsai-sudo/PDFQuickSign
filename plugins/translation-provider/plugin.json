@@ -1,0 +1,1 @@
+{"id":"translation-provider","name":"文件翻譯","version":"0.2.0","api_version":1,"entry":"plugin.py","runtime":{"mode":"host"},"commands":[{"id":"glossary","label":"術語表管理","group":"document","mode":"workspace"},{"id":"translate","label":"文件翻譯","group":"document"}]}

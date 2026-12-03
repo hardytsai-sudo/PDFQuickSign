@@ -1,0 +1,9 @@
+# Installed only on the Windows packaging workstation, bundled into the release.
+PyMuPDF>=1.25,<2
+Pillow>=10,<13
+tkinterdnd2>=0.6.4,<0.8
+pywin32>=306
+pyHanko>=0.30,<0.40
+pypdf>=5,<7
+asn1crypto>=1.5,<2
+cryptography>=44,<48

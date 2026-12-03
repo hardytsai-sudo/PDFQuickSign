@@ -1,0 +1,13 @@
+Font Awesome Free SVG Icons
+Copyright (c) Fonticons, Inc.
+https://fontawesome.com/license/free
+
+Icons used in PDFQuickSign R14 are derived from the Font Awesome Free SVG
+collection. Their vector shapes were resized, recolored and rasterized into
+PNG images, then embedded as application resources (pdfquick_icons.py).
+
+The icons are provided under Creative Commons Attribution 4.0 International
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+This notice credits the original creators and identifies the modifications.
+It does not apply to unrelated PDFQuickSign source code or other dependencies.
